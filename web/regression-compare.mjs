@@ -33,12 +33,25 @@ function fixedArray(value, expected, path) {
   if (!Array.isArray(value) || value.length !== expected.length) fail(path, 'does not match orbit-v1 protocol');
   for (let i=0;i<expected.length;i++) if(value[i]!==expected[i]) fail(path, 'does not match orbit-v1 protocol');
 }
+// Camera geometry is expressed in renderer scene coordinates, not source-file
+// coordinates. Equality is exact by design; use a copied baseline frame.
+export function validateCameraFrame(frame) {
+  record(frame,['target','distance'],'scene.cameraFrame');
+  array(frame.target,'scene.cameraFrame.target',3,3,(v,p)=>num(v,p,-1e9,1e9));
+  num(frame.distance,'scene.cameraFrame.distance',.5,95);
+  return frame;
+}
+export function cameraAlignment(a,b) {
+  if(!a||!b)return 'unknown';
+  return a.distance===b.distance&&a.target.every((v,i)=>v===b.target[i])?'matched':'different';
+}
 export function validateCapture(capture) {
   record(capture, ['schema','renderer','scene','protocol','settings','measurements','snapshots','environment','capturedAt'], 'capture');
   if (capture.schema !== 'splatfield.capture.v1') fail('capture.schema', 'unsupported capture version');
   record(capture.renderer, ['id','version'], 'renderer');
   str(capture.renderer.id,'renderer.id',128);str(capture.renderer.version,'renderer.version',64);
-  record(capture.scene,['name','points',...(capture.scene&&Object.hasOwn(capture.scene,'fingerprint')?['fingerprint']:[])],'scene');
+  record(capture.scene,['name','points',...(capture.scene&&Object.hasOwn(capture.scene,'fingerprint')?['fingerprint']:[]),...(capture.scene&&Object.hasOwn(capture.scene,'cameraFrame')?['cameraFrame']:[])],'scene');
+  if(Object.hasOwn(capture.scene,'cameraFrame'))validateCameraFrame(capture.scene.cameraFrame);
   if(Object.hasOwn(capture.scene,'fingerprint')&&(typeof capture.scene.fingerprint!=='string'||!/^sha256:[0-9a-f]{64}$/.test(capture.scene.fingerprint))) fail('scene.fingerprint','expected a SHA-256 scene attribute fingerprint');
   str(capture.scene.name,'scene.name',1024);num(capture.scene.points,'scene.points',1,MAX_POINTS,true);
   record(capture.protocol,Object.keys(PROTOCOL),'protocol');
@@ -88,9 +101,10 @@ export function regressionPct(b,c) {
   const pct=(c-b)/b*100;
   return Number.isFinite(pct)?pct:null;
 }
-function timing(b,c) {
+function timing(b,c,requirePositive=false) {
   const baseline=stats(b),candidate=stats(c);
-  return {baseline,candidate,regressionPct:baseline&&candidate?regressionPct(baseline.p95,candidate.p95):null};
+  const usable=baseline&&candidate&&(!requirePositive||(baseline.p95>0&&candidate.p95>0));
+  return {baseline,candidate,regressionPct:usable?regressionPct(baseline.p95,candidate.p95):null};
 }
 function scalarMetric(b,c){return {baseline:b,candidate:c,regressionPct:regressionPct(b,c)};}
 export function snapshotMAE(b,c,background){
@@ -110,13 +124,14 @@ export function compareCaptures(baseline,candidate,budgets=DEFAULT_BUDGETS) {
   budgets=validateBudgets(budgets);
   if(baseline.environment.id!==candidate.environment.id || baseline.environment.timer!==candidate.environment.timer) fail('environment','capture environment or timer differs; repeat both captures on the same device/browser/timer');
   const b=baseline.measurements,c=candidate.measurements;
+  const alignment=cameraAlignment(baseline.scene.cameraFrame,candidate.scene.cameraFrame);
   const frames=baseline.snapshots.map((s,i)=>({frame:s.frame,mae:snapshotMAE(s.rgba,candidate.snapshots[i].rgba,baseline.protocol.background)}));
   const worst=frames.reduce((a,x)=>x.mae>a.mae?x:a);
   const metrics={
-    frameMs:timing(b.frameMs,c.frameMs),cpuMs:timing(b.cpuMs,c.cpuMs),gpuMs:timing(b.gpuMs,c.gpuMs),
+    frameMs:timing(b.frameMs,c.frameMs),cpuMs:timing(b.cpuMs,c.cpuMs,true),gpuMs:timing(b.gpuMs,c.gpuMs,true),
     storageBytes:scalarMetric(b.storageBytes,c.storageBytes),
     submittedSplats:scalarMetric(b.submittedSplats,c.submittedSplats),
-    image:{meanMAE:frames.reduce((s,m)=>s+m.mae,0)/frames.length,worstMAE:worst.mae,worstFrame:worst.frame,frames},
+    image:{cameraAlignment:alignment,meanMAE:frames.reduce((s,m)=>s+m.mae,0)/frames.length,worstMAE:worst.mae,worstFrame:worst.frame,frames},
   };
   const checks=[];
   function check(key,label,actual,limit,detail,required=true) {
@@ -125,19 +140,21 @@ export function compareCaptures(baseline,candidate,budgets=DEFAULT_BUDGETS) {
   }
   const pctNote='Percent change = (candidate − baseline) / baseline × 100. Equal zero values yield 0%; a nonzero candidate over a zero baseline is undefined and cannot pass a required gate.';
   check('frameP95','Frame time p95 regression (%)',metrics.frameMs.regressionPct,budgets.maxFrameP95RegressionPct,pctNote);
-  check('cpuP95','CPU submission p95 regression (%)',metrics.cpuMs.regressionPct,budgets.maxCpuP95RegressionPct,pctNote);
+  check('cpuP95','CPU submission p95 regression (%)',metrics.cpuMs.regressionPct,budgets.maxCpuP95RegressionPct,metrics.cpuMs.regressionPct===null?'A zero CPU p95 may reflect browser timer resolution; required gate unavailable.':pctNote);
   check('storage','Estimated storage regression (%)',metrics.storageBytes.regressionPct,budgets.maxStorageRegressionPct,pctNote);
-  check('image','Mean image MAE (0–1)',metrics.image.meanMAE,budgets.maxImageMAE,'Mean absolute RGB difference after compositing each 32 × 32 RGBA snapshot over the fixed background; equal weighting over frames 0, 20 and 40. This is a coarse indicator, not a perceptual quality metric.');
-  const sufficient=metrics.gpuMs.baseline?.samples>=MIN_GPU_SAMPLES && metrics.gpuMs.candidate?.samples>=MIN_GPU_SAMPLES;
+  check('image','Mean image MAE (0–1)',alignment==='different'?null:metrics.image.meanMAE,budgets.maxImageMAE,alignment==='different'?'Recorded orbit target or distance differs. Re-capture at a matching camera frame; displayed image statistics are diagnostic only.':'Mean absolute RGB difference after compositing each 32 × 32 RGBA snapshot over the fixed background; equal weighting over frames 0, 20 and 40. This is a coarse indicator, not a perceptual quality metric.');
+  const sufficient=metrics.gpuMs.baseline?.samples>=MIN_GPU_SAMPLES && metrics.gpuMs.candidate?.samples>=MIN_GPU_SAMPLES&&metrics.gpuMs.regressionPct!==null;
   check('gpuP95','GPU time p95 regression (%)',sufficient?metrics.gpuMs.regressionPct:null,budgets.maxGpuP95RegressionPct,
-    budgets.maxGpuP95RegressionPct===null?'GPU budget disabled; only real timer samples are reported.': !sufficient?'GPU budget requires at least 30 measured samples in each capture. Missing or insufficient data cannot pass a configured gate.':pctNote,
+    budgets.maxGpuP95RegressionPct===null?'GPU budget disabled; only real timer samples are reported.': !sufficient?'GPU budget requires at least 30 measured samples and nonzero p95 in each capture. Missing or insufficient data cannot pass a configured gate.':pctNote,
     budgets.maxGpuP95RegressionPct!==null);
   const warnings=[
     'No hardware equivalence is inferred beyond matching reported environment IDs and timers.',
-    'Cameras use normalized scene coordinates; optimized candidates must be spatially aligned for meaningful image comparison.',
+    'Camera frames use renderer scene coordinates. Even a matched camera frame does not establish source asset registration; align candidates spatially.',
     'Frame interval includes browser scheduling; CPU submission is not GPU execution; storage is an estimate.',
   ];
-  if(!sufficient) warnings.push('GPU p95 is only descriptive with fewer than 30 valid samples per capture; a configured GPU gate is unavailable.');
+  if(alignment==='unknown')warnings.push('One or both captures have no recorded camera frame (legacy schema); camera alignment is unverified.');
+  if(alignment==='different')warnings.push('Recorded camera target/distance differs. Image gates cannot pass. Match the baseline camera, then re-capture.');
+  if(!sufficient) warnings.push('GPU p95 is only descriptive with fewer than 30 valid samples or zero p95 in either capture; a configured GPU gate is unavailable.');
   if(baseline.scene.name!==candidate.scene.name||baseline.scene.points!==candidate.scene.points) warnings.push('Scene labels/counts differ; verify they represent the same intended asset or optimization variant.');
   if(baseline.scene.fingerprint&&candidate.scene.fingerprint&&baseline.scene.fingerprint!==candidate.scene.fingerprint) warnings.push('Scene attribute fingerprints differ; verify the candidate is the intended optimization variant.');
   if(!baseline.scene.fingerprint||!candidate.scene.fingerprint) warnings.push('Scene attribute fingerprint not available for one or both captures; labels and counts alone are not proof of equality.');
@@ -148,7 +165,7 @@ export function compareCaptures(baseline,candidate,budgets=DEFAULT_BUDGETS) {
 }
 const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const fmt=v=>typeof v==='number'&&Number.isFinite(v)?Number(v.toFixed(4)).toLocaleString('en-US',{maximumFractionDigits:4}):'—';
-function metadataLine(m){return [m.renderer.id+' '+m.renderer.version,m.scene.name+' · '+fmt(m.scene.points)+' points',m.capturedAt].map(esc).join('<br>');}
+function metadataLine(m){return [m.renderer.id+' '+m.renderer.version,m.scene.name+' · '+fmt(m.scene.points)+' points',m.scene.cameraFrame?'Camera target ['+m.scene.cameraFrame.target.map(fmt).join(', ')+'] · distance '+fmt(m.scene.cameraFrame.distance):'Camera frame unavailable',m.capturedAt].map(esc).join('<br>');}
 export function reportHtml(report) {
   if(report?.schema!=='splatfield.report.v1') fail('report','unsupported report version');
   const rows=[['Frame p50 (ms)',report.metrics.frameMs.baseline?.p50,report.metrics.frameMs.candidate?.p50,null],
@@ -160,5 +177,5 @@ export function reportHtml(report) {
     ['GPU sample count',report.metrics.gpuMs.baseline?.samples??0,report.metrics.gpuMs.candidate?.samples??0,null],
     ['Estimated storage (bytes)',report.metrics.storageBytes.baseline,report.metrics.storageBytes.candidate,report.metrics.storageBytes.regressionPct],
     ['Submitted splats',report.metrics.submittedSplats.baseline,report.metrics.submittedSplats.candidate,report.metrics.submittedSplats.regressionPct]];
-  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'"><title>Splatfield regression report</title><style>body{font:15px/1.6 system-ui,sans-serif;color:#1c2830;background:#edf0ec;margin:0;padding:clamp(16px,4vw,56px)}main{max-width:1050px;margin:auto;background:#fff;padding:clamp(16px,4vw,36px);border:1px solid #d8ddd7;border-radius:12px}h1,h2{line-height:1.2}h1{font-size:2rem}h2{margin-top:2rem;font-size:1.3rem}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid #d8ddd7;overflow-wrap:anywhere;vertical-align:top}th{background:#f3f5f2}.pass{color:#176e40}.fail{color:#a02222}.unavailable{color:#6a5b3d}.muted{color:#53636c}.pane{overflow:auto}.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}.summary div{background:#f3f5f2;padding:16px;border-radius:8px}small{display:block;color:#53636c}</style></head><body><main><h1>Splatfield regression report</h1><p><strong class="'+(report.passed?'pass':'fail')+'">'+(report.passed?'PASS — required budgets met':'FAIL — required budget missed or unavailable')+'</strong></p><div class="summary"><div><b>Baseline</b><br>'+metadataLine(report.baseline)+'</div><div><b>Candidate</b><br>'+metadataLine(report.candidate)+'</div></div><p class="muted">Protocol: orbit-v1 · 60 measured frames · 12 warm-up · 800 × 450 logical viewport · snapshots at frames 0, 20, 40</p><p class="muted">Environment: '+esc(report.baseline.environment.id)+' · timer '+esc(report.baseline.environment.timer)+'</p><h2>Settings</h2><div class="pane"><table><thead><tr><th>Setting</th><th>Baseline</th><th>Candidate</th></tr></thead><tbody>'+Object.keys(report.baseline.settings).map(k=>'<tr><th>'+esc(k)+'</th><td>'+esc(report.baseline.settings[k])+'</td><td>'+esc(report.candidate.settings[k])+'</td></tr>').join('')+'</tbody></table></div><h2>Measurements</h2><p class="muted">Nearest-rank p50/p95; negative percentage means reduced consumption or time.</p><div class="pane"><table><thead><tr><th>Metric</th><th>Baseline</th><th>Candidate</th><th>Regression %</th></tr></thead><tbody>'+rows.map(row=>'<tr><th>'+esc(row[0])+'</th>'+row.slice(1).map(v=>'<td>'+esc(fmt(v))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div><h2>Image comparison</h2><p>Mean MAE: '+esc(fmt(report.metrics.image.meanMAE))+' · Worst frame: '+esc(report.metrics.image.worstFrame)+' (MAE '+esc(fmt(report.metrics.image.worstMAE))+')</p><div class="pane"><table><thead><tr><th>Snapshot frame</th><th>MAE (0–1)</th></tr></thead><tbody>'+report.metrics.image.frames.map(f=>'<tr><th>'+esc(f.frame)+'</th><td>'+esc(fmt(f.mae))+'</td></tr>').join('')+'</tbody></table></div><h2>Budgets</h2><div class="pane"><table><thead><tr><th>Check</th><th>Actual</th><th>Maximum</th><th>Result</th></tr></thead><tbody>'+report.checks.map(c=>'<tr><th>'+esc(c.label)+'<small>'+esc(c.detail)+'</small></th><td>'+esc(fmt(c.actual))+'</td><td>'+esc(fmt(c.limit))+'</td><td class="'+(['pass','fail','unavailable'].includes(c.status)?c.status:'unavailable')+'">'+esc(c.status)+(c.required?'':' (optional)')+'</td></tr>').join('')+'</tbody></table></div><h2>Interpretation</h2><ul>'+report.warnings.map(w=>'<li>'+esc(w)+'</li>').join('')+'</ul></main></body></html>';
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'"><title>Splatfield regression report</title><style>body{font:15px/1.6 system-ui,sans-serif;color:#1c2830;background:#edf0ec;margin:0;padding:clamp(16px,4vw,56px)}main{max-width:1050px;margin:auto;background:#fff;padding:clamp(16px,4vw,36px);border:1px solid #d8ddd7;border-radius:12px}h1,h2{line-height:1.2}h1{font-size:2rem}h2{margin-top:2rem;font-size:1.3rem}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid #d8ddd7;overflow-wrap:anywhere;vertical-align:top}th{background:#f3f5f2}.pass{color:#176e40}.fail{color:#a02222}.unavailable{color:#6a5b3d}.muted{color:#53636c}.pane{overflow:auto}.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}.summary div{background:#f3f5f2;padding:16px;border-radius:8px}small{display:block;color:#53636c}</style></head><body><main><h1>Splatfield regression report</h1><p><strong class="'+(report.passed?'pass':'fail')+'">'+(report.passed?'PASS — required budgets met':'FAIL — required budget missed or unavailable')+'</strong></p><div class="summary"><div><b>Baseline</b><br>'+metadataLine(report.baseline)+'</div><div><b>Candidate</b><br>'+metadataLine(report.candidate)+'</div></div><p class="muted">Protocol: orbit-v1 · 60 measured frames · 12 warm-up · 800 × 450 logical viewport · snapshots at frames 0, 20, 40</p><p class="muted">Environment: '+esc(report.baseline.environment.id)+' · timer '+esc(report.baseline.environment.timer)+'</p><h2>Settings</h2><div class="pane"><table><thead><tr><th>Setting</th><th>Baseline</th><th>Candidate</th></tr></thead><tbody>'+Object.keys(report.baseline.settings).map(k=>'<tr><th>'+esc(k)+'</th><td>'+esc(report.baseline.settings[k])+'</td><td>'+esc(report.candidate.settings[k])+'</td></tr>').join('')+'</tbody></table></div><h2>Measurements</h2><p class="muted">Nearest-rank p50/p95; negative percentage means reduced consumption or time.</p><div class="pane"><table><thead><tr><th>Metric</th><th>Baseline</th><th>Candidate</th><th>Regression %</th></tr></thead><tbody>'+rows.map(row=>'<tr><th>'+esc(row[0])+'</th>'+row.slice(1).map(v=>'<td>'+esc(fmt(v))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div><h2>Image comparison</h2><p>Camera frame: '+esc(report.metrics.image.cameraAlignment??'unknown')+'</p><p>Mean MAE: '+esc(fmt(report.metrics.image.meanMAE))+' · Worst frame: '+esc(report.metrics.image.worstFrame)+' (MAE '+esc(fmt(report.metrics.image.worstMAE))+')</p><div class="pane"><table><thead><tr><th>Snapshot frame</th><th>MAE (0–1)</th></tr></thead><tbody>'+report.metrics.image.frames.map(f=>'<tr><th>'+esc(f.frame)+'</th><td>'+esc(fmt(f.mae))+'</td></tr>').join('')+'</tbody></table></div><h2>Budgets</h2><div class="pane"><table><thead><tr><th>Check</th><th>Actual</th><th>Maximum</th><th>Result</th></tr></thead><tbody>'+report.checks.map(c=>'<tr><th>'+esc(c.label)+'<small>'+esc(c.detail)+'</small></th><td>'+esc(fmt(c.actual))+'</td><td>'+esc(fmt(c.limit))+'</td><td class="'+(['pass','fail','unavailable'].includes(c.status)?c.status:'unavailable')+'">'+esc(c.status)+(c.required?'':' (optional)')+'</td></tr>').join('')+'</tbody></table></div><h2>Interpretation</h2><ul>'+report.warnings.map(w=>'<li>'+esc(w)+'</li>').join('')+'</ul></main></body></html>';
 }

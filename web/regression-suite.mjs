@@ -1,5 +1,5 @@
 /** Repeat-run comparison. One run is the sampling unit, never an individual frame. */
-import {DEFAULT_BUDGETS,validateCapture,validateBudgets,stats,regressionPct,snapshotMAE} from './regression-compare.mjs';
+import {DEFAULT_BUDGETS,validateCapture,validateBudgets,stats,regressionPct,snapshotMAE,cameraAlignment} from './regression-compare.mjs';
 export const SUITE_SCHEMA='splatfield.suite.v1';
 export const SUITE_REPORT_SCHEMA='splatfield.suite-report.v1';
 export const MIN_RUNS=3,MAX_RUNS=9;
@@ -10,6 +10,7 @@ const fail=(message)=>{throw new TypeError(message);};
 function sameVariant(a,b){
  return a.renderer.id===b.renderer.id&&a.renderer.version===b.renderer.version&&a.scene.name===b.scene.name&&
  a.scene.points===b.scene.points&&a.scene.fingerprint===b.scene.fingerprint&&
+ ((!a.scene.cameraFrame&&!b.scene.cameraFrame)||cameraAlignment(a.scene.cameraFrame,b.scene.cameraFrame)==='matched')&&
  a.environment.id===b.environment.id&&a.environment.timer===b.environment.timer&&
  Object.keys(a.settings).every(k=>a.settings[k]===b.settings[k]);
 }
@@ -22,7 +23,7 @@ export function validateSuite(value){
   const time=Date.parse(run.capturedAt);
   if(seen.has(time))fail('suite.runs['+i+']: duplicate capture timestamp; use independent runs');
   seen.add(time);
-  if(!sameVariant(value.runs[0],run))fail('suite.runs['+i+']: renderer, scene identity, environment, or settings differ; repeat the same variant');
+  if(!sameVariant(value.runs[0],run))fail('suite.runs['+i+']: renderer, scene identity, camera frame, environment, or settings differ; repeat the same variant');
  });
  return value;
 }
@@ -37,7 +38,7 @@ export async function captureSuite(count,capture,signal,onProgress=()=>{}){
   if(signal?.aborted)throw new Error('Capture cancelled.');
   const run=await capture(signal,(phase,done,total)=>onProgress('Run '+(i+1)+' / '+count+' · '+phase,done,total));
   validateCapture(run);
-  if(runs.length&&!sameVariant(runs[0],run))fail('Capture settings or scene changed during repeated run.');
+  if(runs.length&&!sameVariant(runs[0],run))fail('Capture settings, camera frame or scene changed during repeated run.');
   runs.push(run);
  }
  if(signal?.aborted)throw new Error('Capture cancelled.');
@@ -126,9 +127,11 @@ export function compareSuites(baseline,candidate,budgets=SUITE_BUDGETS){
  const spreadNote='Worst of baseline and candidate run p95 spread: (maximum − minimum) / median × 100. A failed or unavailable stability budget means rerun under comparable conditions.';
  gate('frameSpread','Frame p95 repeat-run spread (%)',combined(metrics.frameMs),budgets.maxFrameP95SpreadPct,spreadNote);
  gate('cpuSpread','CPU p95 repeat-run spread (%)',combined(metrics.cpuMs),budgets.maxCpuP95SpreadPct,spreadNote);
- const im=metrics.image;
- gate('image','Mean cross-run image MAE',im.meanMAE,budgets.maxImageMAE,'Equal weighting of every cross-variant run pair and matching camera frame, normalized composited RGB error.');
- gate('worstImage','Worst cross-run frame MAE',im.worstMAE,budgets.maxWorstFrameMAE,'Maximum single matching-frame error across all cross-variant run pairs.');
+ const im=metrics.image,alignment=cameraAlignment(b[0].scene.cameraFrame,c[0].scene.cameraFrame);
+ im.cameraAlignment=alignment;
+ const cameraNote='Recorded orbit target or distance differs; image gates unavailable. Match baseline camera and recapture.';
+ gate('image','Mean cross-run image MAE',alignment==='different'?null:im.meanMAE,budgets.maxImageMAE,alignment==='different'?cameraNote:'Equal weighting of every cross-variant run pair and matching camera frame, normalized composited RGB error.');
+ gate('worstImage','Worst cross-run frame MAE',alignment==='different'?null:im.worstMAE,budgets.maxWorstFrameMAE,alignment==='different'?cameraNote:'Maximum single matching-frame error across all cross-variant run pairs.');
  gate('repeatImage','Within-variant image repeatability MAE',Math.max(im.baselineRepeatability.worstMAE,im.candidateRepeatability.worstMAE),budgets.maxImageRepeatabilityMAE,'Maximum image deviation between distinct repeated runs of the same variant.');
  const warnings=[
   'Run-level ranges, median absolute deviation and stability budgets describe variability; these are not confidence intervals or statistical significance tests.',
@@ -137,6 +140,8 @@ export function compareSuites(baseline,candidate,budgets=SUITE_BUDGETS){
   'Image error is based on three coarse 32 × 32 composited color samples per run. Align candidate assets spatially before comparing.',
   'A matching environment fingerprint does not prove identical hardware or settings outside the capture contract.'
  ];
+ if(alignment==='unknown')warnings.push('One or both variants lack a recorded camera frame (legacy schema); camera alignment is unverified.');
+ if(alignment==='different')warnings.push(cameraNote);
  if(!b[0].scene.fingerprint||!c[0].scene.fingerprint)warnings.push('One or both variants use legacy captures without SHA-256 scene attribute fingerprints; name and point count alone cannot validate scene identity.');
  if(b[0].scene.fingerprint&&c[0].scene.fingerprint&&b[0].scene.fingerprint!==c[0].scene.fingerprint)warnings.push('Scene attributes differ; verify the candidate is the intended optimization variant.');
  if(b[0].scene.name!==c[0].scene.name||b[0].scene.points!==c[0].scene.points)warnings.push('Scene label or point count differs; verify intended candidate asset and bounds.');
@@ -159,6 +164,6 @@ export function suiteReportHtml(report){
  const runRows=[];
  for(let i=0;i<report.baseline.runs;i++)runRows.push(row([i+1, ...['frameMs','cpuMs','gpuMs'].flatMap(key=>[format(m[key].baseline?.perRun[i]?.p95),format(m[key].candidate?.perRun[i]?.p95)])]));
  const checks=report.checks.map(c=>row([c.label,format(c.actual),format(c.limit),c.status+(c.required?'':' (optional)'),c.detail])).join('');
- const line=v=>[v.scene.name,v.renderer.id+' '+v.renderer.version,v.runs+' runs',v.scene.fingerprint||'Identity unavailable'].map(escape).join('<br>');
- return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'"><title>Splatfield repeated-run report</title><style>body{margin:0;padding:24px;background:#edf0ed;color:#202b2c;font:15px/1.5 system-ui,sans-serif}main{max-width:1180px;margin:auto;background:white;padding:24px;border:1px solid #d6dbd5;border-radius:12px}h1,h2{line-height:1.25}h1{font-size:2rem}h2{margin-top:2rem;font-size:1.25rem}table{border-collapse:collapse;width:100%;font-size:.875rem}td,th{padding:10px;border-bottom:1px solid #d6dbd5;vertical-align:top;text-align:left;overflow-wrap:anywhere}th{background:#e7ebe7}.pane{overflow:auto}.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px}.summary div{background:#f3f5f2;padding:14px;overflow-wrap:anywhere}.pass{color:#34593b}.fail{color:#994936}</style></head><body><main><h1>Repeated-run regression report</h1><p class="'+(report.passed?'pass':'fail')+'"><strong>'+(report.passed?'PASS — all required budgets met':'FAIL — required budget missed or unavailable')+'</strong></p><div class="summary"><div><b>Baseline</b><br>'+line(report.baseline)+'</div><div><b>Candidate</b><br>'+line(report.candidate)+'</div></div><p>Orbit-v1 · 60 measured frames per run · 12 warm-up frames · matching camera samples. Run-level median p95 and median absolute deviation (MAD).</p><h2>Timing summary</h2><div class="pane"><table><thead><tr><th>Metric</th><th>Baseline p95</th><th>Candidate p95</th><th>Change (%)</th><th>Baseline range (ms)</th><th>Candidate range (ms)</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div><h2>Individual runs (p95, ms)</h2><div class="pane"><table><thead><tr><th>Run</th><th>Frame base</th><th>Frame candidate</th><th>CPU base</th><th>CPU candidate</th><th>GPU base</th><th>GPU candidate</th></tr></thead><tbody>'+runRows.join('')+'</tbody></table></div><h2>Image comparison</h2><p>Mean MAE '+escape(format(m.image.meanMAE))+' · worst MAE '+escape(format(m.image.worstMAE))+' at frame '+escape(m.image.worstFrame)+', baseline run '+escape(m.image.worstPair.baselineRun)+', candidate run '+escape(m.image.worstPair.candidateRun)+' · '+escape(m.image.crossPairs)+' cross-variant run pairs.</p><p>Within-variant worst MAE: baseline '+escape(format(m.image.baselineRepeatability.worstMAE))+' · candidate '+escape(format(m.image.candidateRepeatability.worstMAE))+'</p><h2>Storage and submitted splats</h2><p>Texture/index estimate (bytes): '+escape(format(m.storageBytes.baseline))+' / '+escape(format(m.storageBytes.candidate))+' · submitted splats: '+escape(format(m.submittedSplats.baseline))+' / '+escape(format(m.submittedSplats.candidate))+'</p><h2>Budget gates</h2><div class="pane"><table><thead><tr><th>Check</th><th>Actual</th><th>Maximum</th><th>Result</th><th>Method</th></tr></thead><tbody>'+checks+'</tbody></table></div><h2>Limits</h2><ul>'+report.warnings.map(w=>'<li>'+escape(w)+'</li>').join('')+'</ul></main></body></html>';
+ const line=v=>[v.scene.name,v.renderer.id+' '+v.renderer.version,v.runs+' runs',v.scene.fingerprint||'Identity unavailable',v.scene.cameraFrame?'Camera target ['+v.scene.cameraFrame.target.map(format).join(', ')+'] · distance '+format(v.scene.cameraFrame.distance):'Camera frame unavailable'].map(escape).join('<br>');
+ return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'"><title>Splatfield repeated-run report</title><style>body{margin:0;padding:24px;background:#edf0ed;color:#202b2c;font:15px/1.5 system-ui,sans-serif}main{max-width:1180px;margin:auto;background:white;padding:24px;border:1px solid #d6dbd5;border-radius:12px}h1,h2{line-height:1.25}h1{font-size:2rem}h2{margin-top:2rem;font-size:1.25rem}table{border-collapse:collapse;width:100%;font-size:.875rem}td,th{padding:10px;border-bottom:1px solid #d6dbd5;vertical-align:top;text-align:left;overflow-wrap:anywhere}th{background:#e7ebe7}.pane{overflow:auto}.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px}.summary div{background:#f3f5f2;padding:14px;overflow-wrap:anywhere}.pass{color:#34593b}.fail{color:#994936}</style></head><body><main><h1>Repeated-run regression report</h1><p class="'+(report.passed?'pass':'fail')+'"><strong>'+(report.passed?'PASS — all required budgets met':'FAIL — required budget missed or unavailable')+'</strong></p><div class="summary"><div><b>Baseline</b><br>'+line(report.baseline)+'</div><div><b>Candidate</b><br>'+line(report.candidate)+'</div></div><p>Orbit-v1 · 60 measured frames per run · 12 warm-up frames · matching camera samples. Run-level median p95 and median absolute deviation (MAD).</p><h2>Timing summary</h2><div class="pane"><table><thead><tr><th>Metric</th><th>Baseline p95</th><th>Candidate p95</th><th>Change (%)</th><th>Baseline range (ms)</th><th>Candidate range (ms)</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div><h2>Individual runs (p95, ms)</h2><div class="pane"><table><thead><tr><th>Run</th><th>Frame base</th><th>Frame candidate</th><th>CPU base</th><th>CPU candidate</th><th>GPU base</th><th>GPU candidate</th></tr></thead><tbody>'+runRows.join('')+'</tbody></table></div><h2>Image comparison</h2><p>Camera frame: '+escape(m.image.cameraAlignment??'unknown')+'</p><p>Mean MAE '+escape(format(m.image.meanMAE))+' · worst MAE '+escape(format(m.image.worstMAE))+' at frame '+escape(m.image.worstFrame)+', baseline run '+escape(m.image.worstPair.baselineRun)+', candidate run '+escape(m.image.worstPair.candidateRun)+' · '+escape(m.image.crossPairs)+' cross-variant run pairs.</p><p>Within-variant worst MAE: baseline '+escape(format(m.image.baselineRepeatability.worstMAE))+' · candidate '+escape(format(m.image.candidateRepeatability.worstMAE))+'</p><h2>Storage and submitted splats</h2><p>Texture/index estimate (bytes): '+escape(format(m.storageBytes.baseline))+' / '+escape(format(m.storageBytes.candidate))+' · submitted splats: '+escape(format(m.submittedSplats.baseline))+' / '+escape(format(m.submittedSplats.candidate))+'</p><h2>Budget gates</h2><div class="pane"><table><thead><tr><th>Check</th><th>Actual</th><th>Maximum</th><th>Result</th><th>Method</th></tr></thead><tbody>'+checks+'</tbody></table></div><h2>Limits</h2><ul>'+report.warnings.map(w=>'<li>'+escape(w)+'</li>').join('')+'</ul></main></body></html>';
 }

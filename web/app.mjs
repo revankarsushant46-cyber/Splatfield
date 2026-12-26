@@ -117,12 +117,12 @@ canvas.addEventListener('keydown',e=>{
 canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();fail('The browser lost the GPU context. Reload the page to initialize the renderer again.','GPU context lost');});
 document.addEventListener('visibilitychange',()=>{if(document.hidden){regression?.cancel();cancelAnimationFrame(state.frame);state.frame=0;state.active=false;}else startLoop();});
 function canCapture(){return !!state.scene&&!!state.renderer&&!state.failed&&$('loading').hidden&&!document.hidden;}
-async function captureCurrent(signal,onProgress){
+async function captureCurrent(signal,onProgress,cameraFrame){
  if(!canCapture()||state.capturing)throw new Error('A ready, visible GPU renderer is required to capture.');
  state.capturing=true;cancelAnimationFrame(state.frame);state.frame=0;state.active=false;state.pointers.clear();
  setInteractive(false);
  try{
-  return await captureRegression({renderer:state.renderer,scene:state.scene,sceneName:$('scene-title').textContent,settings:{density:state.density,footprint:state.footprint,scale:state.scale,rawPoints:state.rawPoints},signal,onProgress});
+  return await captureRegression({renderer:state.renderer,scene:state.scene,sceneName:$('scene-title').textContent,settings:{density:state.density,footprint:state.footprint,scale:state.scale,rawPoints:state.rawPoints},cameraFrame,signal,onProgress});
  } finally {
   state.capturing=false;resetStats();syncControls();setInteractive(!!state.renderer&&!state.failed);startLoop();
  }

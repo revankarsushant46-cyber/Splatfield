@@ -39,6 +39,20 @@ test('suite rejects mixed identities, environment/settings and duplicate capture
  assert.throws(()=>createSuite(Array.from({length:10},(_,i)=>run(i))),/3–9/);
  assert.throws(()=>compareSuites(complete,suite([16,16,16,16])),/equal number/);
 });
+test('suite requires equal camera frames within runs and gates cross-variant mismatch',()=>{
+ const b=suite([16,16,16]),c=suite([16,16,16],3);
+ const cam={target:[0,1,2],distance:12};
+ b.runs.forEach(r=>r.scene.cameraFrame=structuredClone(cam));c.runs.forEach(r=>r.scene.cameraFrame=structuredClone(cam));
+ assert.equal(compareSuites(b,c).metrics.image.cameraAlignment,'matched');
+ c.runs[2].scene.cameraFrame.target[0]=.01;assert.throws(()=>validateSuite(c),/camera frame/);
+ c.runs.forEach(r=>r.scene.cameraFrame={target:[0,1,2],distance:14});
+ const report=compareSuites(b,c);
+ assert.equal(report.metrics.image.cameraAlignment,'different');assert.equal(report.metrics.image.meanMAE,0);
+ assert.equal(gate(report,'image').status,'unavailable');assert.equal(gate(report,'worstImage').status,'unavailable');
+ assert.equal(gate(report,'repeatImage').status,'pass');assert.equal(report.passed,false);
+ assert.match(suiteReportHtml(report),/Camera frame: different/);
+ delete c.runs[1].scene.cameraFrame;assert.throws(()=>validateSuite(c),/camera frame/);
+});
 test('median of per-run p95 is robust while separate stability gate catches excursions',()=>{
  const b=suite([10,10,100]),c=suite([11,11,11],3),r=compareSuites(b,c);
  assert.equal(r.metrics.frameMs.baseline.p95,10);assert.equal(r.metrics.frameMs.candidate.p95,11);
