@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PROTOCOL,sceneFrame,orbitPose,downsampleRGBA,captureRegression,nextFrame } from '../web/regression-capture.mjs';
 import { validateCapture } from '../web/regression-compare.mjs';
-const scene={count:2,positions:new Float32Array([-2,-1,0,2,1,0]),radii:new Float32Array([.2,.2]),source:'Synthetic test fixture'};
+const scene={count:2,positions:new Float32Array([-2,-1,0,2,1,0]),radii:new Float32Array([.2,.2]),colors:new Uint8Array(8).fill(255),source:'Synthetic test fixture'};
 const settings={density:.5,footprint:1.15,scale:.85,rawPoints:false};
 test('orbit uses scene-relative fixed framing rather than interactive camera',()=>{
  const a=sceneFrame(scene),b=sceneFrame({...scene,positions:new Float32Array([8,9,10,12,11,10])});
