@@ -56,15 +56,16 @@ test('repeat-suite controls preserve single workspace and cancelled/failed slots
  const created=[],downloads=[],old={document:globalThis.document,ImageData:globalThis.ImageData,create:URL.createObjectURL,revoke:URL.revokeObjectURL,timer:globalThis.setTimeout};
  const $=id=>{assert.ok(nodes.has(id),'missing real page ID '+id);return nodes.get(id);},click=id=>$(id).emit('click');
  const importFile=async(id,...files)=>{$(id).files=files;await $(id).emit('change');};
- $('reg-run-count').value=3; // value from the actual HTML input
+ $('reg-run-count').value=3; $('reg-lock-camera').checked=true; // defaults from the actual HTML
  globalThis.document={getElementById:$,body:new Node('body'),createElement(tag){const n=new Node(tag);created.push(n);return n;}};
  globalThis.ImageData=class {constructor(data,w,h){assert.equal(data.length,w*h*4);}};
  URL.createObjectURL=blob=>{downloads.push(blob);return 'blob:test';};URL.revokeObjectURL=()=>{};
  globalThis.setTimeout=(fn,delay,...args)=>delay===30000?0:old.timer(fn,delay,...args);
  try{
-  let live=false,calls=0,stopAfter=Infinity,controller;
-  controller=setupRegressionLab({canCapture:()=>live,capture:async(_signal,onProgress)=>{
-   calls++;onProgress('Measuring',1,1);if(calls===stopAfter)controller.cancel();return run(calls+10);
+  let live=false,calls=0,stopAfter=Infinity,controller;const cameraCalls=[];
+  controller=setupRegressionLab({canCapture:()=>live,capture:async(_signal,onProgress,camera)=>{
+   calls++;cameraCalls.push(camera);onProgress('Measuring',1,1);if(calls===stopAfter)controller.cancel();const r=run(calls+10);
+   r.scene.cameraFrame=camera?structuredClone(camera):{target:[0,1,2],distance:10};return r;
   }});
   assert.equal($('reg-baseline-capture').disabled,true);
   await importFile('reg-baseline-file',file(run(1)));
@@ -103,6 +104,13 @@ test('repeat-suite controls preserve single workspace and cancelled/failed slots
   assert.equal(calls,6);assert.equal($('reg-baseline-state').textContent,'4 runs');
   await click('regression-compare');assert.match($('regression-status').textContent,/equal number/);
   assert.equal($('regression-result').hidden,true);
+  assert.equal($('reg-lock-camera').disabled,false);
+  await click('reg-candidate-capture');assert.equal(calls,10);
+  assert(cameraCalls.slice(6).every(f=>f.distance===10&&f.target.join(',')==='0,1,2'));
+  assert.match($('regression-status').textContent,/Matched baseline camera/);
+  await click('regression-compare');assert.match($('regression-image-note').textContent,/Camera frame: matched/);
+  $('reg-lock-camera').checked=false;await click('reg-candidate-capture');
+  assert(cameraCalls.slice(10).every(f=>f===undefined));
  }finally{
   globalThis.document=old.document;globalThis.ImageData=old.ImageData;URL.createObjectURL=old.create;URL.revokeObjectURL=old.revoke;globalThis.setTimeout=old.timer;
  }

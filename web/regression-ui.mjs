@@ -76,7 +76,7 @@ function displayReport(report,baseline,candidate,isSuite){
  const checks=$('regression-checks');checks.replaceChildren();
  for(const c of report.checks){const li=element('li'),body=element('div');body.append(element('strong',c.label+' · '+numeric(c.actual,3)+' / '+numeric(c.limit,3)));if(c.status==='unavailable'||c.status==='fail')body.append(element('p',c.detail));li.append(element('span',c.status==='pass'?'Pass':c.status==='fail'?'Fail':'Unavailable','reg-check-token '+c.status),body);checks.append(li);}
  const pair=m.image.worstPair;
- $('regression-image-note').textContent='Mean absolute color difference: '+numeric(m.image.meanMAE*100,2)+'% · worst frame '+m.image.worstFrame+' ('+numeric(m.image.worstMAE*100,2)+'%). '+(isSuite?'All '+m.image.crossPairs+' cross-run pairs evaluated; thumbnails show worst pair (baseline run '+pair.baselineRun+', candidate run '+pair.candidateRun+'). ':'')+'Coarse color samples, not a perceptual score.';
+ $('regression-image-note').textContent='Mean absolute color difference: '+numeric(m.image.meanMAE*100,2)+'% · worst frame '+m.image.worstFrame+' ('+numeric(m.image.worstMAE*100,2)+'%). Camera frame: '+(m.image.cameraAlignment??'unknown')+'. '+(isSuite?'All '+m.image.crossPairs+' cross-run pairs evaluated; thumbnails show worst pair (baseline run '+pair.baselineRun+', candidate run '+pair.candidateRun+'). ':'')+'Coarse color samples, not a perceptual score.';
  const warnings=$('regression-warnings');warnings.replaceChildren();for(const w of report.warnings||[])warnings.append(element('li',w));warnings.hidden=!warnings.childElementCount;
  buildSnapshotStrip(report,isSuite?baseline.runs[pair.baselineRun-1]:baseline,isSuite?candidate.runs[pair.candidateRun-1]:candidate);
  $('regression-result').hidden=false;
@@ -99,13 +99,17 @@ export function setupRegressionLab({canCapture,capture}){
   for(const key of ['baseline','candidate']){
    const slot=slots()[key],meta=$('reg-'+key+'-meta'),label=$('reg-'+key+'-state'),first=isSuite?slot?.runs[0]:slot;
    label.textContent=slot?(isSuite?slot.runs.length+' runs':'Ready'):'Empty';label.classList.toggle('ready',!!slot);
-   meta.textContent=first?first.scene.name+' · '+first.scene.points.toLocaleString('en-US')+' pts · '+Math.round(first.settings.density*100)+'% density · '+first.settings.scale+'× resolution · '+first.renderer.id+' '+first.renderer.version:isSuite?'Capture independent runs, import a suite, or pack 3–9 capture JSON files.':'Capture the current renderer or import a saved JSON capture.';
+   meta.textContent=first?first.scene.name+' · '+first.scene.points.toLocaleString('en-US')+' pts · '+Math.round(first.settings.density*100)+'% density · '+first.settings.scale+'× resolution · '+first.renderer.id+' '+first.renderer.version+(first.scene.cameraFrame?' · camera recorded':' · legacy camera'): isSuite?'Capture independent runs, import a suite, or pack 3–9 capture JSON files.':'Capture the current renderer or import a saved JSON capture.';
    const captureBtn=$('reg-'+key+'-capture'),file=$('reg-'+key+'-file'),importLabel=$('reg-'+key+'-import-label');
    captureBtn.disabled=!ready;file.disabled=locked;file.multiple=isSuite;importLabel.setAttribute('aria-disabled',String(locked));$('reg-'+key+'-save').disabled=!slot||locked;
    captureBtn.textContent=isSuite?'Capture '+key+' suite':'Capture '+key;
    importLabel.textContent=isSuite?'Import suite / runs':'Import JSON';
    captureBtn.title=canCapture()?'Capture current render settings':'WebGL2 rendering is required for live capture';
   }
+  const base=isSuite?slots().baseline?.runs[0]:slots().baseline;
+  const camera=base?.scene.cameraFrame;
+  $('reg-lock-camera').disabled=locked||!camera;
+  $('reg-camera-context').textContent=camera?('Baseline camera: target ['+camera.target.map(x=>numeric(x)).join(', ')+'], distance '+numeric(camera.distance)+'.'):'Capture a baseline with camera metadata to lock it; legacy imports cannot supply one.';
   $('regression-compare').disabled=locked||!slots().baseline||!slots().candidate;
   $('regression-compare').textContent=isSuite?'Compare suites':'Compare captures';
   $('regression-close').disabled=!!controller;
@@ -123,12 +127,15 @@ export function setupRegressionLab({canCapture,capture}){
    if(busy()||!canCapture())return;
    const isSuite=mode==='suite',count=Number($('reg-run-count').value),name=key==='baseline'?'Baseline':'Candidate';
    if(isSuite&&(!Number.isInteger(count)||count<MIN_RUNS||count>MAX_RUNS)){status('Enter a repeat count from 3 to 9.',true);return;}
+   const base=isSuite?slots().baseline?.runs[0]:slots().baseline;
+   const lockedFrame=key==='candidate'&&$('reg-lock-camera').checked?base?.scene.cameraFrame:undefined;
+   const captureOne=(signal,onProgress)=>capture(signal,onProgress,lockedFrame);
    controller=new AbortController();invalidate();refresh();
    const progress=(phase,done,total)=>{status(phase+' · '+done+' / '+total);const p=$('regression-progress');p.hidden=false;p.max=total;p.value=done;};
    try{
-    const value=isSuite?await captureSuite(count,capture,controller.signal,progress):validateCapture(await capture(controller.signal,progress));
+    const value=isSuite?await captureSuite(count,captureOne,controller.signal,progress):validateCapture(await captureOne(controller.signal,progress));
     if(controller.signal.aborted)throw new Error('Capture cancelled.');
-    slots()[key]=value;status(name+(isSuite?' suite captured: '+value.runs.length+' completed runs.':' captured.')+' Save JSON or capture the other variant.');
+    slots()[key]=value;status(name+(isSuite?' suite captured: '+value.runs.length+' completed runs.':' captured.')+(lockedFrame?' Matched baseline camera.':'')+' Save JSON or capture the other variant.');
    }catch(e){status((e.message||'Capture failed.')+' Previous saved slot preserved.',true);}
    finally{controller=null;$('regression-progress').hidden=true;refresh();}
   });

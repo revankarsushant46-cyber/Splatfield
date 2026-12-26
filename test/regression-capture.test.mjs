@@ -36,6 +36,7 @@ function mockCapture({timer=false,disjoint=false}={}){
 test('capture measures 60 real draw opportunities and reads images separately',async()=>{
  const mock=mockCapture();const result=await captureRegression({renderer:mock.renderer,scene,settings,frame:mock.frame,clock:mock.clock,navigator:{userAgent:'unit-test'}});
  validateCapture(result);
+ assert.deepEqual(result.scene.cameraFrame,sceneFrame(scene));
  assert.equal(result.measurements.frameMs.length,60);assert.ok(result.measurements.frameMs.every(x=>x===16));
  assert.ok(result.measurements.cpuMs.every(x=>x===.5));assert.equal(result.measurements.gpuMs,null);
  assert.equal(result.measurements.storageBytes,512);assert.equal(result.measurements.submittedSplats,1);
@@ -45,6 +46,14 @@ test('capture measures 60 real draw opportunities and reads images separately',a
  assert.equal(mock.draws[52].camera.theta,mock.draws[74].camera.theta);
  assert.equal(mock.draws[0].opts.cssWidth,PROTOCOL.width);assert.equal(mock.draws[0].opts.dpr,1);
  assert.deepEqual(result.snapshots[0].rgba.slice(0,4),[...PROTOCOL.background,255]);
+});
+test('a locked baseline frame is used for every warmup, timed and image draw',async()=>{
+ const mock=mockCapture(),cameraFrame={target:[1,2,3],distance:12};
+ const result=await captureRegression({renderer:mock.renderer,scene,settings,cameraFrame,frame:mock.frame,clock:mock.clock});
+ assert.deepEqual(result.scene.cameraFrame,cameraFrame);validateCapture(result);
+ assert(mock.draws.every(d=>d.camera.distance===12&&d.camera.target.join(',')==='1,2,3'));
+ cameraFrame.target[0]=99;assert.equal(result.scene.cameraFrame.target[0],1);
+ await assert.rejects(captureRegression({renderer:mock.renderer,scene,settings,cameraFrame:{target:[0,Infinity,0],distance:12},frame:mock.frame,clock:mock.clock}),/cameraFrame/);
 });
 test('completed asynchronous GPU queries are captured and released; disjoint measurements stay null',async()=>{
  const mock=mockCapture({timer:true});

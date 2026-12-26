@@ -89,7 +89,9 @@ test('budget failures and improvements are computed from measured p95/scalar del
 test('zero denominators are never fabricated and cannot satisfy required gates',()=>{
   const b=syntheticCapture(),c=structuredClone(b);
   b.measurements.cpuMs.fill(0);c.measurements.cpuMs.fill(0);
-  assert.equal(check(compareCaptures(b,c),'cpuP95').actual,0);
+  assert.equal(check(compareCaptures(b,c),'cpuP95').actual,null);
+  assert.equal(check(compareCaptures(b,c),'cpuP95').status,'unavailable');
+  assert.equal(compareCaptures(b,c).passed,false);
   c.measurements.cpuMs.fill(1);
   const r=compareCaptures(b,c);
   assert.equal(check(r,'cpuP95').actual,null);
@@ -109,6 +111,25 @@ test('missing or insufficient measured GPU data remains unavailable; configured 
   assert.equal(check(compareCaptures(b,c,budgets),'gpuP95').status,'pass');
   c.measurements.gpuMs.fill(2);
   assert.equal(check(compareCaptures(b,c,budgets),'gpuP95').status,'fail');
+  b.measurements.gpuMs.fill(0);c.measurements.gpuMs.fill(0);
+  assert.equal(check(compareCaptures(b,c,budgets),'gpuP95').status,'unavailable');
+});
+test('camera metadata is validated; explicit frame mismatch fails image gate, legacy remains warned',()=>{
+  const b=syntheticCapture(),c=structuredClone(b);
+  const legacy=compareCaptures(b,c);
+  assert.equal(legacy.metrics.image.cameraAlignment,'unknown');assert.equal(legacy.passed,true);
+  assert(legacy.warnings.some(x=>x.includes('camera alignment is unverified')));
+  b.scene.cameraFrame={target:[0,1,2],distance:12};c.scene.cameraFrame=structuredClone(b.scene.cameraFrame);
+  assert.equal(compareCaptures(b,c).metrics.image.cameraAlignment,'matched');
+  assert.equal(compareCaptures(b,c).passed,true);
+  c.scene.cameraFrame.target[1]=1.000001;
+  const shifted=compareCaptures(b,c);
+  assert.equal(shifted.metrics.image.meanMAE,0);assert.equal(shifted.metrics.image.cameraAlignment,'different');
+  assert.equal(check(shifted,'image').status,'unavailable');assert.equal(shifted.passed,false);
+  assert.match(reportHtml(shifted),/Camera frame: different/);
+  c.scene.cameraFrame={target:[0,1],distance:12};assert.throws(()=>validateCapture(c),/cameraFrame/);
+  c.scene.cameraFrame={target:[0,1,2],distance:100};assert.throws(()=>validateCapture(c),/cameraFrame/);
+  c.scene.cameraFrame={target:[0,1,2],distance:12,theta:1};assert.throws(()=>validateCapture(c),/cameraFrame/);
 });
 test('image differences are composited over the fixed background, mean and worst snapshot reported',()=>{
   const b=syntheticCapture(),c=structuredClone(b);

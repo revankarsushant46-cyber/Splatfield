@@ -54,6 +54,8 @@
    <div class="reg-protocol-meta"><span>800 × 450 logical pixels</span><span>32 × 32 image samples</span></div>
   </div>
   <div class="reg-mode-row"><div role="group" aria-label="Comparison mode" class="reg-mode"><button class="button secondary" id="reg-mode-single" aria-pressed="true">Single capture</button><button class="button secondary" id="reg-mode-suite" aria-pressed="false">Repeated suite</button></div><label id="reg-run-count-label" hidden>Runs per variant <input id="reg-run-count" type="number" min="3" max="9" step="1" value="3" required></label></div>
+  <label class="regression-context" id="reg-lock-camera-label"><input type="checkbox" id="reg-lock-camera" checked disabled> Match baseline camera for candidate captures (renderer scene coordinates)</label>
+  <p id="reg-camera-context" class="regression-context" aria-live="polite">Capture a baseline first to lock its camera.</p>
   <p id="regression-context" class="regression-context">Live renderer status will appear here.</p>
   <div class="regression-slots">
    <section class="reg-slot" aria-labelledby="reg-baseline-title"><div class="reg-slot-head"><h3 id="reg-baseline-title">Baseline</h3><span class="reg-slot-state" id="reg-baseline-state">Empty</span></div><p id="reg-baseline-meta"></p><div class="reg-slot-actions"><button class="button primary" id="reg-baseline-capture">Capture baseline</button><label class="button secondary" id="reg-baseline-import-label" for="reg-baseline-file">Import JSON</label><input type="file" class="visually-hidden" id="reg-baseline-file" accept=".json,application/json" aria-label="Import baseline capture or suite JSON"><button class="text-button" id="reg-baseline-save">Save JSON</button></div></section>
