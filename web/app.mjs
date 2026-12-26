@@ -1,0 +1,121 @@
+import {buildAtriumScene} from './scene.mjs';
+import {defaultCamera,orbit,pan,zoom,clamp,cameraPose} from './math.mjs';
+import {SplatRenderer} from './renderer.mjs';
+import {parsePly,MAX_PLY_BYTES} from './ply.mjs';
+const $=id=>document.getElementById(id);
+const smallScreen=matchMedia('(max-width: 560px)').matches;
+const state={scene:null,renderer:null,camera:defaultCamera(),density:smallScreen?.27:.39,footprint:1.15,scale:smallScreen?.60:.85,quality:smallScreen?'eco':'balanced',rawPoints:false,auto:false,overlay:true,frame:0,loadTicket:0,failed:false,lastTime:0,fps:0,interval:0,cpu:0,samples:[],lastStats:0,active:false,pointers:new Map()};
+const canvas=$('scene-canvas'),qualityScales={eco:.60,balanced:.85,native:1};
+let noticeTimer;
+const fmt=n=>Number.isFinite(n)?Math.round(n).toLocaleString('en-US'):'—';
+const byte=(n)=>Number.isFinite(n)?(n/(1024*1024)).toFixed(2)+' MiB':'—';
+function notice(message,error=false){clearTimeout(noticeTimer);const el=$('notice');el.textContent=message;el.hidden=false;el.classList.toggle('error',error);if(!error)noticeTimer=setTimeout(()=>{el.hidden=true;},4500);}
+function setGpu(text,error=false){$('gpu-state').lastChild.textContent=' '+text;$('gpu-state').classList.toggle('error',error);}
+function setInteractive(enabled){$('import-ply').disabled=!enabled;$('load-scene').disabled=!enabled;for(const id of ['density','footprint','orbit-toggle','overlay-toggle','reset-camera'])$(id).disabled=!enabled;for(const b of document.querySelectorAll('#quality button,#mode button'))b.disabled=!enabled;}
+function resetStats(){state.lastTime=0;state.fps=state.interval=state.cpu=0;state.samples=[];state.lastStats=0;$('fps-line').setAttribute('points','');}
+function fail(message,title='WebGL2 unavailable'){
+ state.failed=true;state.auto=false;$('orbit-toggle').setAttribute('aria-pressed','false');cancelAnimationFrame(state.frame);state.frame=0;state.active=false;setInteractive(false);
+ $('loading').hidden=true;$('fallback').hidden=false;$('fallback-title').textContent=title;$('fallback-message').textContent=message+' Static CPU reference shown; it is not a live render.';
+ $('renderer-label').textContent='Unavailable';setGpu('Renderer unavailable',true);
+ for(const id of ['fps','frame-ms','cpu-ms','active-points','buffer-size','resolution'])$(id).textContent='—';$('viewport-size').textContent='— × —';
+}
+function syncControls(){
+ $('density').value=Math.round(state.density*100);$('density-value').textContent=Math.round(state.density*100)+'%';
+ $('footprint').value=Math.round(state.footprint*100);$('footprint-value').textContent=state.footprint.toFixed(2)+'×';
+ for(const b of $('quality').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.quality===state.quality));
+ for(const b of $('mode').querySelectorAll('button'))b.setAttribute('aria-pressed',String((b.dataset.mode==='points')===state.rawPoints));
+ $('quality-caption').textContent=qualityScales[state.quality].toFixed(2)+'× render scale · capped for GPU load';
+ $('mode-display').textContent=state.rawPoints?'Raw point centers':state.scene?.trained?'Anisotropic Gaussians':'Gaussian splats';
+ $('orbit-toggle').setAttribute('aria-pressed',String(state.auto));$('overlay-toggle').setAttribute('aria-pressed',String(state.overlay));$('view-overlay').hidden=!state.overlay;
+}
+function resetView(){
+ state.camera=defaultCamera();
+ if(state.scene?.format){state.camera.target=[0,0,0];state.camera.distance=10.6;}
+}
+function installScene(scene,name,synthetic=true){
+ const density=!synthetic&&scene.count<=1000?1:state.density;
+ state.renderer?.setScene(scene,density);
+ state.density=density;state.scene=scene;state.failed=false;resetView();
+ $('scene-title').textContent=name;
+ $('scene-subtitle').textContent=synthetic?'Original synthetic architecture · '+fmt(scene.count)+' isotropic Gaussians':scene.trained?'Imported oriented 3D Gaussians · DC color only':'Imported XYZ/RGB points · isotropic Gaussians';
+ $('source-name').textContent=name;
+ document.querySelector('.source-thumb').hidden=!synthetic;
+ $('source-type').textContent=synthetic?'Procedural architecture':scene.trained?'Local 3DGS PLY · DC color':scene.format==='ascii'?'Local ASCII PLY':'Local binary PLY';
+ $('source-count').textContent=fmt(scene.count)+' points · '+byte(scene.positions.byteLength+scene.colors.byteLength+scene.radii.byteLength+(scene.covariance?.byteLength||0))+' attributes';$('total-points').textContent=fmt(scene.count);
+ $('scene-watermark').textContent=synthetic?'ORIGINAL SYNTHETIC SCENE / ATRIUM':scene.trained?'LOCAL 3DGS CORE / DC COLOR':'LOCAL POINT CLOUD / PLY';
+ $('loading').hidden=true;$('fallback').hidden=true;resetStats();syncControls();setInteractive(!!state.renderer);
+}
+function updateAxis(){const pose=cameraPose(state.camera);for(const [key,axis] of [['x',[1,0,0]],['y',[0,1,0]],['z',[0,0,1]]]){const x=31+24*pose.right.reduce((sum,v,i)=>sum+v*axis[i],0),y=34-24*pose.up.reduce((sum,v,i)=>sum+v*axis[i],0);const line=$('axis-'+key),label=$('axis-label-'+key);line.setAttribute('x2',x);line.setAttribute('y2',y);label.setAttribute('x',x+(x<31?-7:2));label.setAttribute('y',y+(y<34?-2:7));}}
+function metrics(stats,now){
+ if(!stats||now-state.lastStats<260)return;state.lastStats=now;
+ $('fps').textContent=state.fps>0?state.fps.toFixed(0):'—';
+ $('frame-ms').textContent=state.interval>0?state.interval.toFixed(1)+' ms':'—';
+ $('cpu-ms').textContent=state.cpu>0?state.cpu.toFixed(2)+' ms':'—';
+ $('active-points').textContent=fmt(stats.drawn);$('total-points').textContent=fmt(stats.total);$('buffer-size').textContent=byte(stats.estimateBytes);
+ $('resolution').textContent=stats.width+' × '+stats.height;$('viewport-size').textContent=stats.width+' × '+stats.height;
+ if(state.fps>0){state.samples.push(state.fps);if(state.samples.length>45)state.samples.shift();const max=Math.max(60,...state.samples);$('fps-line').setAttribute('points',state.samples.map((v,i)=>[i*100/Math.max(1,state.samples.length-1),38-clamp(v/max,0,1)*35].join(',')).join(' '));$('fps-graph').setAttribute('aria-label','Observed FPS history, '+state.fps.toFixed(0)+' frames per second now.');}
+}
+function animate(now){
+ if(state.failed||!state.renderer||document.hidden){state.active=false;state.frame=0;return;}
+ const dt=state.lastTime?now-state.lastTime:0;state.lastTime=now;
+ if(dt>0&&dt<1000){state.interval=state.interval?state.interval*.9+dt*.1:dt;state.fps=1000/state.interval;}
+ if(state.auto&&dt>0&&dt<1000)state.camera={...state.camera,theta:(state.camera.theta+.00016*dt)%(Math.PI*2)};
+ try{
+  const start=performance.now();
+  // Mild density-dependent footprint compensation helps retain surfaces at iGPU detail settings.
+  const stats=state.renderer.draw(state.camera,{scale:state.scale,footprint:state.footprint*(state.scene.trained?1:Math.pow(1/state.density,.29)),rawPoints:state.rawPoints,dpr:devicePixelRatio||1});
+  const cpu=performance.now()-start;state.cpu=state.cpu?state.cpu*.9+cpu*.1:cpu;metrics(stats,now);
+ }catch(e){fail('The GPU could not finish drawing this scene: '+e.message,'Renderer stopped');return;}
+ if(state.overlay)updateAxis();state.frame=requestAnimationFrame(animate);state.active=true;
+}
+function startLoop(){if(state.active||state.failed||!state.renderer||document.hidden)return;state.lastTime=0;state.active=true;state.frame=requestAnimationFrame(animate);}
+let atrium=null;
+function loadAtrium(){
+ const ticket=++state.loadTicket;$('loading').hidden=false;
+ // Yield once so the loading overlay paints before procedural generation and buffer upload.
+ requestAnimationFrame(()=>{if(ticket!==state.loadTicket)return;try{atrium??=buildAtriumScene();installScene(atrium,'Atrium Study.',true);startLoop();notice('Original synthetic scene loaded.');}catch(e){fail('The original scene could not initialize: '+e.message,'Scene loading failed');}});
+}
+async function importPly(file){
+ if(!file)return;if(file.size>MAX_PLY_BYTES){notice('Choose a PLY under 32 MiB.',true);$('import-ply').value='';return;}
+ if(!state.renderer){notice('Interactive import requires WebGL2.',true);$('import-ply').value='';return;}
+ const ticket=++state.loadTicket;$('loading').hidden=false;
+ try{const scene=parsePly(await file.arrayBuffer());if(ticket!==state.loadTicket)return;installScene(scene,file.name.slice(0,100),false);startLoop();notice(fmt(scene.count)+(scene.trained?' oriented Gaussians imported. DC color only.':' local points imported.')+' No cloud upload.');}
+ catch(e){if(ticket===state.loadTicket)notice(e.message||'Invalid PLY.',true);}
+ finally{if(ticket===state.loadTicket){$('loading').hidden=true;$('import-ply').value='';}}
+}
+$('import-ply').addEventListener('change',()=>importPly($('import-ply').files?.[0]));
+$('load-scene').addEventListener('click',()=>{if(state.renderer)loadAtrium();else notice('Atrium static reference is already shown.',true);});
+$('density').addEventListener('input',e=>{state.density=Number(e.target.value)/100;state.renderer?.setDensity(state.density);syncControls();});
+$('footprint').addEventListener('input',e=>{state.footprint=Number(e.target.value)/100;syncControls();});
+for(const b of $('quality').querySelectorAll('button'))b.addEventListener('click',()=>{state.quality=b.dataset.quality;state.scale=qualityScales[state.quality];syncControls();});
+for(const b of $('mode').querySelectorAll('button'))b.addEventListener('click',()=>{state.rawPoints=b.dataset.mode==='points';syncControls();});
+$('orbit-toggle').addEventListener('click',()=>{state.auto=!state.auto;syncControls();});
+$('overlay-toggle').addEventListener('click',()=>{state.overlay=!state.overlay;syncControls();});
+$('reset-camera').addEventListener('click',()=>{resetView();state.auto=false;syncControls();});
+canvas.addEventListener('contextmenu',e=>e.preventDefault());
+canvas.addEventListener('pointerdown',e=>{if(state.failed)return;canvas.setPointerCapture(e.pointerId);state.pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,pan:e.shiftKey||e.button===1||e.button===2});state.auto=false;syncControls();});
+canvas.addEventListener('pointermove',e=>{
+ const current=state.pointers.get(e.pointerId);if(!current)return;
+ const dx=e.clientX-current.x,dy=e.clientY-current.y;
+ if(state.pointers.size===2){const other=[...state.pointers.entries()].find(([id])=>id!==e.pointerId)?.[1];
+  if(other){const before=Math.hypot(current.x-other.x,current.y-other.y),after=Math.hypot(e.clientX-other.x,e.clientY-other.y);if(before>0&&after>0)state.camera=zoom(state.camera,Math.log(before/after)*760);}
+ }else state.camera=current.pan||e.shiftKey?pan(state.camera,dx,dy,canvas.clientHeight):orbit(state.camera,dx,dy);
+ current.x=e.clientX;current.y=e.clientY;
+});
+for(const ev of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(ev,e=>state.pointers.delete(e.pointerId));
+canvas.addEventListener('wheel',e=>{if(state.failed)return;e.preventDefault();state.camera=zoom(state.camera,clamp(e.deltaY,-400,400));},{passive:false});
+canvas.addEventListener('keydown',e=>{
+ if(state.failed)return;
+ const moves={ArrowLeft:[-18,0],ArrowRight:[18,0],ArrowUp:[0,-18],ArrowDown:[0,18]};
+ if(moves[e.key]){e.preventDefault();state.camera=e.shiftKey?pan(state.camera,...moves[e.key],canvas.clientHeight):orbit(state.camera,...moves[e.key]);}
+ else if(e.key==='+'||e.key==='='){e.preventDefault();state.camera=zoom(state.camera,-90);}
+ else if(e.key==='-'){e.preventDefault();state.camera=zoom(state.camera,90);}
+ else if(e.key.toLowerCase()==='r'){e.preventDefault();resetView();}
+});
+canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();fail('The browser lost the GPU context. Reload the page to initialize the renderer again.','GPU context lost');});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){cancelAnimationFrame(state.frame);state.frame=0;state.active=false;}else startLoop();});
+syncControls();
+requestAnimationFrame(()=>{
+ try{atrium=buildAtriumScene();$('total-points').textContent=fmt(atrium.count);$('source-count').textContent=fmt(atrium.count)+' synthetic points';state.renderer=new SplatRenderer(canvas);setGpu('WebGL2 active');$('renderer-label').textContent='WebGL2 · quads';installScene(atrium,'Atrium Study.',true);startLoop();}
+ catch(e){fail(e.message);}
+});

@@ -1,0 +1,36 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {defaultCamera,cameraPose,transformPoint,orbit,pan,zoom,length,dot,sub,perspective,depthOrder,densityIndices} from '../web/math.mjs';
+import {viewportSize} from '../web/renderer.mjs';
+test('lookAt maps camera eye to origin, target to negative Z, axes orthonormal',()=>{
+ const c=defaultCamera(),p=cameraPose(c),eye=transformPoint(p.view,p.eye),target=transformPoint(p.view,c.target);
+ assert(eye.slice(0,3).every(x=>Math.abs(x)<1e-5));assert(Math.abs(target[0])<1e-5&&Math.abs(target[1])<1e-5);assert(Math.abs(target[2]+c.distance)<1e-5);assert(Math.abs(length(p.right)-1)<1e-9);assert(Math.abs(dot(p.right,p.forward))<1e-9);
+});
+test('perspective maps near below far; clamps orbit and zoom; pan preserves distance',()=>{
+ const m=perspective(Math.PI/4,1.5,.1,100);const near=transformPoint(m,[0,0,-.1]),far=transformPoint(m,[0,0,-100]);assert(Math.abs(near[2]/near[3]+1)<1e-5);assert(Math.abs(far[2]/far[3]-1)<1e-5);
+ const c=defaultCamera();assert(orbit(c,0,1e6).elevation<=1.34);assert(zoom(c,-1e6).distance===1.2);assert(zoom(c,1e6).distance===55);assert.equal(pan(c,150,70).distance,c.distance);assert(length(sub(pan(c,150,70).target,c.target))>0);
+});
+test('back-to-front buckets produce stable ordered depths and handle ties',()=>{
+ const p=new Float32Array([0,0,1,0,0,5,0,0,3,0,0,5]);assert.deepEqual([...depthOrder(p,new Uint32Array([0,1,2,3]),[0,0,1])],[1,3,2,0]);assert.deepEqual([...depthOrder(p,new Uint32Array([0,1,2,3]),[0,0,-1])],[0,2,1,3]);
+});
+test('density sampling distributes an ordered unique subset without missing whole ranges',()=>{
+ const idx=densityIndices(100,0.39);assert.equal(idx.length,39);assert(idx.every((v,i)=>i===0||v>idx[i-1]));assert(idx[0]<=2&&idx.at(-1)>=97);assert.equal(densityIndices(100,1).length,100);assert.equal(densityIndices(0,.4).length,0);
+});
+test('render scale respects density and total pixel cap',()=>{
+ const a=viewportSize(1000,700,1,.6);assert.deepEqual(a,{width:600,height:420});const b=viewportSize(5000,3000,2,1);assert(b.width*b.height<=2301000);assert(b.width>0&&b.height>0);
+});
+
+import {gaussianCovariance,projectGaussianCovariance} from '../web/math.mjs';
+test('world-space Gaussian covariance rotates anisotropic axes using wxyz quaternion',()=>{
+ const a=gaussianCovariance([2,1,.5],[1,0,0,0]);assert.deepEqual(a,[4,0,0,1,0,.25]);
+ const b=gaussianCovariance([2,1,.5],[.5,0,0,.5]);assert(Math.abs(b[0]-1)<1e-12&&Math.abs(b[3]-4)<1e-12&&Math.abs(b[1])<1e-12);
+});
+test('screen covariance projects Jacobian correctly at different depths and camera angles',()=>{
+ const view=lookAtForTest([0,0,0],[0,0,-1]);
+ const a=projectGaussianCovariance([4,0,0,1,0,.25],[0,0,-10],view,100,100,1,0);
+ assert.deepEqual(a.eigenvalues,[400,100]);assert.equal(a.angle,0);
+ const b=projectGaussianCovariance([4,0,0,1,0,.25],[0,0,-20],view,100,100,1,0);assert.deepEqual(b.eigenvalues,[100,25]);
+ const c=projectGaussianCovariance([1,0,0,4,0,.25],[0,0,-10],view,100,100,1,0);assert.equal(c.angle,Math.PI/2);
+ const d=projectGaussianCovariance([1,0,0,1,0,4],[2,0,-10],view,100,100,1,0);assert.equal(d.covariance[0],116);
+ assert.equal(projectGaussianCovariance([1,0,0,1,0,1],[0,0,2],view,100,100),null);
+});
+import {lookAt as lookAtForTest} from '../web/math.mjs';
