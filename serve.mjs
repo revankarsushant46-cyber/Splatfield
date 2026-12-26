@@ -1,6 +1,6 @@
 import http from 'node:http';
 import {readFile} from 'node:fs/promises';
-const files=new Map([['/','index.html'],['/index.html','index.html'],['/app.css','app.css'],['/app.mjs','app.mjs'],['/scene.mjs','scene.mjs'],['/renderer.mjs','renderer.mjs'],['/regression-capture.mjs','regression-capture.mjs'],['/regression-ui.mjs','regression-ui.mjs'],['/regression-compare.mjs','regression-compare.mjs'],['/math.mjs','math.mjs'],['/ply.mjs','ply.mjs'],['/atrium-reference.png','atrium-reference.png']]);
+const files=new Map([['/','index.html'],['/index.html','index.html'],['/app.css','app.css'],['/app.mjs','app.mjs'],['/scene.mjs','scene.mjs'],['/renderer.mjs','renderer.mjs'],['/regression-capture.mjs','regression-capture.mjs'],['/regression-ui.mjs','regression-ui.mjs'],['/regression-compare.mjs','regression-compare.mjs'],['/regression-suite.mjs','regression-suite.mjs'],['/math.mjs','math.mjs'],['/ply.mjs','ply.mjs'],['/atrium-reference.png','atrium-reference.png']]);
 const mime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',mjs:'text/javascript; charset=utf-8',png:'image/png'};
 const port=Number(process.env.PORT||4174);
 if(!Number.isInteger(port)||port<0||port>65535)throw new Error('Invalid port');

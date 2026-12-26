@@ -233,3 +233,16 @@ footer { grid-column: 1/-1; display: flex; align-items: center; justify-content:
 .reg-check-list li strong{font-weight:600;color:var(--ink)}.reg-check-list li p{margin:4px 0 0;line-height:1.5}
 /* A disabled live-capture button must never look like a working primary action. */
 .regression-dialog .button:disabled,.regression-dialog .button.primary:disabled {background:var(--field);color:var(--muted);border-color:var(--line);box-shadow:none;cursor:not-allowed}
+
+/* Independent single-capture and repeat-suite workspaces. */
+.reg-mode-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-top:16px}
+.reg-mode{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.reg-mode .button[aria-pressed="true"]:not(:disabled){background:var(--accent);border-color:var(--accent);color:white}
+#reg-run-count-label{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--ink)}
+#reg-run-count-label[hidden],.reg-suite-budgets[hidden]{display:none}
+#reg-run-count{width:76px;min-height:41px;border:1px solid var(--line-strong);border-radius:7px;background:var(--sheet);color:var(--ink);padding:8px;font-size:16px;font-variant-numeric:tabular-nums}
+#reg-run-count:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+#reg-run-count:disabled{background:var(--field);color:var(--muted)}
+.reg-suite-budgets{margin-top:12px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.reg-slot-actions label[aria-disabled="true"]{background:var(--field);color:var(--muted);border-color:var(--line);cursor:not-allowed}
+@media(max-width:680px){.reg-suite-budgets{grid-template-columns:repeat(2,minmax(0,1fr))}}
