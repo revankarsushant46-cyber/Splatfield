@@ -8,3 +8,5 @@ node_modules/
 coverage/
 
 !examples/oriented-gaussians.ply
+
+/regression-fixtures/

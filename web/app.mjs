@@ -2,19 +2,21 @@ import {buildAtriumScene} from './scene.mjs';
 import {defaultCamera,orbit,pan,zoom,clamp,cameraPose} from './math.mjs';
 import {SplatRenderer} from './renderer.mjs';
 import {parsePly,MAX_PLY_BYTES} from './ply.mjs';
+import {captureRegression} from './regression-capture.mjs';
+import {setupRegressionLab} from './regression-ui.mjs';
 const $=id=>document.getElementById(id);
 const smallScreen=matchMedia('(max-width: 560px)').matches;
-const state={scene:null,renderer:null,camera:defaultCamera(),density:smallScreen?.27:.39,footprint:1.15,scale:smallScreen?.60:.85,quality:smallScreen?'eco':'balanced',rawPoints:false,auto:false,overlay:true,frame:0,loadTicket:0,failed:false,lastTime:0,fps:0,interval:0,cpu:0,samples:[],lastStats:0,active:false,pointers:new Map()};
+const state={scene:null,renderer:null,camera:defaultCamera(),density:smallScreen?.27:.39,footprint:1.15,scale:smallScreen?.60:.85,quality:smallScreen?'eco':'balanced',rawPoints:false,auto:false,overlay:true,frame:0,loadTicket:0,failed:false,lastTime:0,fps:0,interval:0,cpu:0,samples:[],lastStats:0,active:false,pointers:new Map(),capturing:false};
 const canvas=$('scene-canvas'),qualityScales={eco:.60,balanced:.85,native:1};
-let noticeTimer;
+let noticeTimer,regression=null;
 const fmt=n=>Number.isFinite(n)?Math.round(n).toLocaleString('en-US'):'—';
 const byte=(n)=>Number.isFinite(n)?(n/(1024*1024)).toFixed(2)+' MiB':'—';
 function notice(message,error=false){clearTimeout(noticeTimer);const el=$('notice');el.textContent=message;el.hidden=false;el.classList.toggle('error',error);if(!error)noticeTimer=setTimeout(()=>{el.hidden=true;},4500);}
 function setGpu(text,error=false){$('gpu-state').lastChild.textContent=' '+text;$('gpu-state').classList.toggle('error',error);}
-function setInteractive(enabled){$('import-ply').disabled=!enabled;$('load-scene').disabled=!enabled;for(const id of ['density','footprint','orbit-toggle','overlay-toggle','reset-camera'])$(id).disabled=!enabled;for(const b of document.querySelectorAll('#quality button,#mode button'))b.disabled=!enabled;}
+function setInteractive(enabled){$('import-ply').disabled=!enabled;$('load-scene').disabled=!enabled;for(const id of ['density','footprint','orbit-toggle','overlay-toggle','reset-camera'])$(id).disabled=!enabled;for(const b of document.querySelectorAll('#quality button,#mode button'))b.disabled=!enabled;regression?.refresh();}
 function resetStats(){state.lastTime=0;state.fps=state.interval=state.cpu=0;state.samples=[];state.lastStats=0;$('fps-line').setAttribute('points','');}
 function fail(message,title='WebGL2 unavailable'){
- state.failed=true;state.auto=false;$('orbit-toggle').setAttribute('aria-pressed','false');cancelAnimationFrame(state.frame);state.frame=0;state.active=false;setInteractive(false);
+ regression?.cancel();state.failed=true;state.auto=false;$('orbit-toggle').setAttribute('aria-pressed','false');cancelAnimationFrame(state.frame);state.frame=0;state.active=false;setInteractive(false);
  $('loading').hidden=true;$('fallback').hidden=false;$('fallback-title').textContent=title;$('fallback-message').textContent=message+' Static CPU reference shown; it is not a live render.';
  $('renderer-label').textContent='Unavailable';setGpu('Renderer unavailable',true);
  for(const id of ['fps','frame-ms','cpu-ms','active-points','buffer-size','resolution'])$(id).textContent='—';$('viewport-size').textContent='— × —';
@@ -56,7 +58,7 @@ function metrics(stats,now){
  if(state.fps>0){state.samples.push(state.fps);if(state.samples.length>45)state.samples.shift();const max=Math.max(60,...state.samples);$('fps-line').setAttribute('points',state.samples.map((v,i)=>[i*100/Math.max(1,state.samples.length-1),38-clamp(v/max,0,1)*35].join(',')).join(' '));$('fps-graph').setAttribute('aria-label','Observed FPS history, '+state.fps.toFixed(0)+' frames per second now.');}
 }
 function animate(now){
- if(state.failed||!state.renderer||document.hidden){state.active=false;state.frame=0;return;}
+ if(state.failed||state.capturing||!state.renderer||document.hidden){state.active=false;state.frame=0;return;}
  const dt=state.lastTime?now-state.lastTime:0;state.lastTime=now;
  if(dt>0&&dt<1000){state.interval=state.interval?state.interval*.9+dt*.1:dt;state.fps=1000/state.interval;}
  if(state.auto&&dt>0&&dt<1000)state.camera={...state.camera,theta:(state.camera.theta+.00016*dt)%(Math.PI*2)};
@@ -68,20 +70,20 @@ function animate(now){
  }catch(e){fail('The GPU could not finish drawing this scene: '+e.message,'Renderer stopped');return;}
  if(state.overlay)updateAxis();state.frame=requestAnimationFrame(animate);state.active=true;
 }
-function startLoop(){if(state.active||state.failed||!state.renderer||document.hidden)return;state.lastTime=0;state.active=true;state.frame=requestAnimationFrame(animate);}
+function startLoop(){if(state.active||state.failed||state.capturing||!state.renderer||document.hidden)return;state.lastTime=0;state.active=true;state.frame=requestAnimationFrame(animate);}
 let atrium=null;
 function loadAtrium(){
- const ticket=++state.loadTicket;$('loading').hidden=false;
+ const ticket=++state.loadTicket;$('loading').hidden=false;regression?.refresh();
  // Yield once so the loading overlay paints before procedural generation and buffer upload.
  requestAnimationFrame(()=>{if(ticket!==state.loadTicket)return;try{atrium??=buildAtriumScene();installScene(atrium,'Atrium Study.',true);startLoop();notice('Original synthetic scene loaded.');}catch(e){fail('The original scene could not initialize: '+e.message,'Scene loading failed');}});
 }
 async function importPly(file){
  if(!file)return;if(file.size>MAX_PLY_BYTES){notice('Choose a PLY under 32 MiB.',true);$('import-ply').value='';return;}
  if(!state.renderer){notice('Interactive import requires WebGL2.',true);$('import-ply').value='';return;}
- const ticket=++state.loadTicket;$('loading').hidden=false;
+ const ticket=++state.loadTicket;$('loading').hidden=false;regression?.refresh();
  try{const scene=parsePly(await file.arrayBuffer());if(ticket!==state.loadTicket)return;installScene(scene,file.name.slice(0,100),false);startLoop();notice(fmt(scene.count)+(scene.trained?' oriented Gaussians imported. DC color only.':' local points imported.')+' No cloud upload.');}
  catch(e){if(ticket===state.loadTicket)notice(e.message||'Invalid PLY.',true);}
- finally{if(ticket===state.loadTicket){$('loading').hidden=true;$('import-ply').value='';}}
+ finally{if(ticket===state.loadTicket){$('loading').hidden=true;$('import-ply').value='';regression?.refresh();}}
 }
 $('import-ply').addEventListener('change',()=>importPly($('import-ply').files?.[0]));
 $('load-scene').addEventListener('click',()=>{if(state.renderer)loadAtrium();else notice('Atrium static reference is already shown.',true);});
@@ -93,9 +95,9 @@ $('orbit-toggle').addEventListener('click',()=>{state.auto=!state.auto;syncContr
 $('overlay-toggle').addEventListener('click',()=>{state.overlay=!state.overlay;syncControls();});
 $('reset-camera').addEventListener('click',()=>{resetView();state.auto=false;syncControls();});
 canvas.addEventListener('contextmenu',e=>e.preventDefault());
-canvas.addEventListener('pointerdown',e=>{if(state.failed)return;canvas.setPointerCapture(e.pointerId);state.pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,pan:e.shiftKey||e.button===1||e.button===2});state.auto=false;syncControls();});
+canvas.addEventListener('pointerdown',e=>{if(state.failed||state.capturing)return;canvas.setPointerCapture(e.pointerId);state.pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,pan:e.shiftKey||e.button===1||e.button===2});state.auto=false;syncControls();});
 canvas.addEventListener('pointermove',e=>{
- const current=state.pointers.get(e.pointerId);if(!current)return;
+ const current=state.pointers.get(e.pointerId);if(!current||state.capturing)return;
  const dx=e.clientX-current.x,dy=e.clientY-current.y;
  if(state.pointers.size===2){const other=[...state.pointers.entries()].find(([id])=>id!==e.pointerId)?.[1];
   if(other){const before=Math.hypot(current.x-other.x,current.y-other.y),after=Math.hypot(e.clientX-other.x,e.clientY-other.y);if(before>0&&after>0)state.camera=zoom(state.camera,Math.log(before/after)*760);}
@@ -103,9 +105,9 @@ canvas.addEventListener('pointermove',e=>{
  current.x=e.clientX;current.y=e.clientY;
 });
 for(const ev of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(ev,e=>state.pointers.delete(e.pointerId));
-canvas.addEventListener('wheel',e=>{if(state.failed)return;e.preventDefault();state.camera=zoom(state.camera,clamp(e.deltaY,-400,400));},{passive:false});
+canvas.addEventListener('wheel',e=>{if(state.failed||state.capturing)return;e.preventDefault();state.camera=zoom(state.camera,clamp(e.deltaY,-400,400));},{passive:false});
 canvas.addEventListener('keydown',e=>{
- if(state.failed)return;
+ if(state.failed||state.capturing)return;
  const moves={ArrowLeft:[-18,0],ArrowRight:[18,0],ArrowUp:[0,-18],ArrowDown:[0,18]};
  if(moves[e.key]){e.preventDefault();state.camera=e.shiftKey?pan(state.camera,...moves[e.key],canvas.clientHeight):orbit(state.camera,...moves[e.key]);}
  else if(e.key==='+'||e.key==='='){e.preventDefault();state.camera=zoom(state.camera,-90);}
@@ -113,7 +115,19 @@ canvas.addEventListener('keydown',e=>{
  else if(e.key.toLowerCase()==='r'){e.preventDefault();resetView();}
 });
 canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();fail('The browser lost the GPU context. Reload the page to initialize the renderer again.','GPU context lost');});
-document.addEventListener('visibilitychange',()=>{if(document.hidden){cancelAnimationFrame(state.frame);state.frame=0;state.active=false;}else startLoop();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){regression?.cancel();cancelAnimationFrame(state.frame);state.frame=0;state.active=false;}else startLoop();});
+function canCapture(){return !!state.scene&&!!state.renderer&&!state.failed&&$('loading').hidden&&!document.hidden;}
+async function captureCurrent(signal,onProgress){
+ if(!canCapture()||state.capturing)throw new Error('A ready, visible GPU renderer is required to capture.');
+ state.capturing=true;cancelAnimationFrame(state.frame);state.frame=0;state.active=false;state.pointers.clear();
+ setInteractive(false);
+ try{
+  return await captureRegression({renderer:state.renderer,scene:state.scene,sceneName:$('scene-title').textContent,settings:{density:state.density,footprint:state.footprint,scale:state.scale,rawPoints:state.rawPoints},signal,onProgress});
+ } finally {
+  state.capturing=false;resetStats();syncControls();setInteractive(!!state.renderer&&!state.failed);startLoop();
+ }
+}
+regression=setupRegressionLab({canCapture,capture:captureCurrent});
 syncControls();
 requestAnimationFrame(()=>{
  try{atrium=buildAtriumScene();$('total-points').textContent=fmt(atrium.count);$('source-count').textContent=fmt(atrium.count)+' synthetic points';state.renderer=new SplatRenderer(canvas);setGpu('WebGL2 active');$('renderer-label').textContent='WebGL2 · quads';installScene(atrium,'Atrium Study.',true);startLoop();}
