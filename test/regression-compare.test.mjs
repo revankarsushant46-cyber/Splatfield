@@ -108,11 +108,34 @@ test('missing or insufficient measured GPU data remains unavailable; configured 
   b.measurements.gpuMs=Array(29).fill(1);c.measurements.gpuMs=Array(60).fill(1);
   assert.equal(check(compareCaptures(b,c,budgets),'gpuP95').status,'unavailable');
   b.measurements.gpuMs=Array(30).fill(1);
+  assert.equal(check(compareCaptures(b,c,budgets),'gpuP95').status,'unavailable');
+  b.measurements.gpuMs=Array(60).fill(1);
   assert.equal(check(compareCaptures(b,c,budgets),'gpuP95').status,'pass');
   c.measurements.gpuMs.fill(2);
   assert.equal(check(compareCaptures(b,c,budgets),'gpuP95').status,'fail');
   b.measurements.gpuMs.fill(0);c.measurements.gpuMs.fill(0);
   assert.equal(check(compareCaptures(b,c,budgets),'gpuP95').status,'unavailable');
+});
+test('partial GPU results cannot mask a slow orbit tail or claim a regression percentage',()=>{
+  const b=syntheticCapture(),c=structuredClone(b),budgets={...DEFAULT_BUDGETS,maxGpuP95RegressionPct:10};
+  b.measurements.gpuMs=Array(60).fill(2);
+  c.measurements.gpuMs=Array(30).fill(1); // hypothetically expensive tail was not returned
+  for(const n of [30,59]){
+    c.measurements.gpuMs=Array(n).fill(1);
+    const report=compareCaptures(b,c,budgets);
+    assert.equal(report.metrics.gpuMs.candidate.samples,n);
+    assert.equal(report.metrics.gpuMs.candidate.p95,1);
+    assert.equal(report.metrics.gpuMs.regressionPct,null);
+    assert.equal(check(report,'gpuP95').status,'unavailable');
+    assert.equal(report.passed,false);
+    assert.equal(compareCaptures(b,c).passed,true); // optional gate stays optional
+  }
+  // Equal partial lengths are not evidence of matching frame coverage either.
+  b.measurements.gpuMs=Array(59).fill(2);
+  assert.equal(check(compareCaptures(b,c,budgets),'gpuP95').status,'unavailable');
+  b.measurements.gpuMs=Array(60).fill(2);
+  c.measurements.gpuMs=[...Array(30).fill(1),...Array(30).fill(4)];
+  assert.equal(check(compareCaptures(b,c,budgets),'gpuP95').status,'fail');
 });
 test('camera metadata is validated; explicit frame mismatch fails image gate, legacy remains warned',()=>{
   const b=syntheticCapture(),c=structuredClone(b);
@@ -194,6 +217,10 @@ test('CLI writes JSON and HTML reports, uses 0/1/2 exit statuses, rejects overla
     p=run(bp,cp,'--json',newReport,'--html',html);assert.equal(p.status,2,p.stderr);
     await assert.rejects(access(newReport),{code:'ENOENT'});
     assert.equal(await readFile(html,'utf8'),prior);
+    const partial=structuredClone(b);partial.measurements.gpuMs=Array(59).fill(1);
+    await writeFile(cp,JSON.stringify(partial));await writeFile(budgets,JSON.stringify({maxGpuP95RegressionPct:10}));
+    p=run(bp,cp,'--budgets',budgets);assert.equal(p.status,1,p.stderr);
+    assert.equal(check(JSON.parse(p.stdout),'gpuP95').status,'unavailable');
     await writeFile(cp,'{}');p=run(bp,cp);assert.equal(p.status,2);assert.match(p.stderr,/required/);
     await writeFile(cp,' '.repeat(2*1024*1024+1));p=run(bp,cp);assert.equal(p.status,2);assert.match(p.stderr,/exceeds/);
     p=run(bp,cp,'--bogus',report);assert.equal(p.status,2);
