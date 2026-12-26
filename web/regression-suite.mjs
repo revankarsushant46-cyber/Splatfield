@@ -57,18 +57,21 @@ function spread(values){
 }
 function timing(runs,key){
  const perRun=runs.map(r=>stats(r.measurements[key]));
- const valid=perRun.filter(s=>s&&(key!=='gpuMs'||s.samples>=30));
- if(!valid.length)return null;
- const p95=spread(valid.map(s=>s.p95));
- return {p50:median(valid.map(s=>s.p50)),p95:p95.median,runP95:p95,
-  totalRuns:runs.length,validRuns:valid.length,samples:valid.reduce((n,s)=>n+s.samples,0),
-  perRun:perRun.map(s=>s?{...s,qualified:key!=='gpuMs'||s.samples>=30}:null)};
+ const enoughSamples=s=>s&&(key!=='gpuMs'||s.samples>=30);
+ const qualified=s=>!!enoughSamples(s)&&(key==='frameMs'||s.p95>0);
+ // Keep the measured zero visible in descriptive stats, but do not count it
+ // as a qualified run. A positive median cannot rescue unresolved timing.
+ const measured=perRun.filter(enoughSamples);
+ if(!measured.length)return null;
+ const p95=spread(measured.map(s=>s.p95));
+ return {p50:median(measured.map(s=>s.p50)),p95:p95.median,runP95:p95,
+  totalRuns:runs.length,validRuns:perRun.filter(qualified).length,samples:measured.reduce((n,s)=>n+s.samples,0),
+  perRun:perRun.map(s=>s?{...s,qualified:qualified(s)}:null)};
 }
 function pairTiming(b,c,key){
  const baseline=timing(b,key),candidate=timing(c,key);
  const complete=baseline&&candidate&&baseline.validRuns===baseline.totalRuns&&candidate.validRuns===candidate.totalRuns;
- const resolved=complete&&(!(key==='cpuMs'||key==='gpuMs')||(baseline.p95>0&&candidate.p95>0));
- return {baseline,candidate,regressionPct:resolved?regressionPct(baseline.p95,candidate.p95):null};
+ return {baseline,candidate,regressionPct:complete?regressionPct(baseline.p95,candidate.p95):null};
 }
 function scalar(b,c,key){
  const baselineRange=spread(b.map(r=>r.measurements[key])),candidateRange=spread(c.map(r=>r.measurements[key]));
@@ -118,12 +121,12 @@ export function compareSuites(baseline,candidate,budgets=SUITE_BUDGETS){
   const status=actual===null||limit===null?'unavailable':actual<=limit?'pass':'fail';
   checks.push({key,label,actual,limit,status,detail,required});
  };
- const timingNote='Median of per-run nearest-rank p95 values. Each run has equal weight; no frame pooling. Unresolvable zero CPU/GPU p95 or incomplete GPU query data cannot pass a configured gate.';
+ const timingNote='Median of per-run nearest-rank p95 values. Each run has equal weight; no frame pooling. Every CPU/GPU run must have a positive p95; an unresolved run cannot pass a configured gate even when the median is positive.';
  gate('frameP95','Frame p95 regression (%)',metrics.frameMs.regressionPct,budgets.maxFrameP95RegressionPct,timingNote);
  gate('cpuP95','CPU p95 regression (%)',metrics.cpuMs.regressionPct,budgets.maxCpuP95RegressionPct,timingNote);
  gate('gpuP95','GPU p95 regression (%)',metrics.gpuMs.regressionPct,budgets.maxGpuP95RegressionPct,timingNote+' GPU requires ≥30 measured samples in every run.',budgets.maxGpuP95RegressionPct!==null);
  gate('storage','Estimated storage regression (%)',metrics.storageBytes.regressionPct,budgets.maxStorageRegressionPct,'Compares median per-run texture/index storage estimates.');
- const span=(value)=>value?.runP95?.spreadPct??null,combined=(m)=>span(m.baseline)===null||span(m.candidate)===null?null:Math.max(span(m.baseline),span(m.candidate));
+ const span=(value)=>value&&value.validRuns===value.totalRuns?value.runP95.spreadPct:null,combined=(m)=>span(m.baseline)===null||span(m.candidate)===null?null:Math.max(span(m.baseline),span(m.candidate));
  const spreadNote='Worst of baseline and candidate run p95 spread: (maximum − minimum) / median × 100. A failed or unavailable stability budget means rerun under comparable conditions.';
  gate('frameSpread','Frame p95 repeat-run spread (%)',combined(metrics.frameMs),budgets.maxFrameP95SpreadPct,spreadNote);
  gate('cpuSpread','CPU p95 repeat-run spread (%)',combined(metrics.cpuMs),budgets.maxCpuP95SpreadPct,spreadNote);
@@ -147,8 +150,8 @@ export function compareSuites(baseline,candidate,budgets=SUITE_BUDGETS){
  if(b[0].scene.name!==c[0].scene.name||b[0].scene.points!==c[0].scene.points)warnings.push('Scene label or point count differs; verify intended candidate asset and bounds.');
  if(b[0].renderer.id!==c[0].renderer.id||b[0].renderer.version!==c[0].renderer.version)warnings.push('Renderer ID/version differs; verify adapter and protocol compatibility.');
  if(b[0].settings.rawPoints!==c[0].settings.rawPoints)warnings.push('Raw-point and Gaussian modes are not visually equivalent.');
- if(metrics.gpuMs.regressionPct===null)warnings.push('GPU comparison unavailable: each run needs ≥30 completed non-disjoint samples and nonzero p95 on both variants.');
- if(metrics.cpuMs.regressionPct===null)warnings.push('CPU comparison unavailable: a zero median p95 may reflect browser timer resolution.');
+ if(metrics.gpuMs.regressionPct===null)warnings.push('GPU comparison unavailable: every run in both variants needs ≥30 completed non-disjoint samples and positive p95.');
+ if(metrics.cpuMs.regressionPct===null)warnings.push('CPU comparison unavailable: at least one run has zero p95, which may reflect browser timer resolution.');
  return {schema:SUITE_REPORT_SCHEMA,baseline:metadata(b),candidate:metadata(c),protocol:structuredClone(b[0].protocol),budgets,metrics,checks,passed:checks.every(x=>!x.required||x.status==='pass'),warnings};
 }
 
