@@ -1,5 +1,5 @@
 /** Repeat-run comparison. One run is the sampling unit, never an individual frame. */
-import {DEFAULT_BUDGETS,validateCapture,validateBudgets,stats,regressionPct,snapshotMAE,cameraAlignment} from './regression-compare.mjs';
+import {DEFAULT_BUDGETS,validateCapture,validateBudgets,stats,regressionPct,snapshotMAE,cameraAlignment,GPU_REQUIRED_SAMPLES} from './regression-compare.mjs';
 export const SUITE_SCHEMA='splatfield.suite.v1';
 export const SUITE_REPORT_SCHEMA='splatfield.suite-report.v1';
 export const MIN_RUNS=3,MAX_RUNS=9;
@@ -58,9 +58,11 @@ function spread(values){
 function timing(runs,key){
  const perRun=runs.map(r=>stats(r.measurements[key]));
  const enoughSamples=s=>s&&(key!=='gpuMs'||s.samples>=30);
- const qualified=s=>!!enoughSamples(s)&&(key==='frameMs'||s.p95>0);
- // Keep the measured zero visible in descriptive stats, but do not count it
- // as a qualified run. A positive median cannot rescue unresolved timing.
+ const qualified=s=>!!enoughSamples(s)&&(key==='frameMs'||s.p95>0)&&
+  (key!=='gpuMs'||s.samples===GPU_REQUIRED_SAMPLES);
+ // Keep the measured zero and partial timing visible in descriptive stats,
+ // but count only complete GPU coverage as qualified. A positive median
+ // cannot rescue unresolved timing or a missing (potentially slow) orbit tail.
  const measured=perRun.filter(enoughSamples);
  if(!measured.length)return null;
  const p95=spread(measured.map(s=>s.p95));
@@ -124,7 +126,7 @@ export function compareSuites(baseline,candidate,budgets=SUITE_BUDGETS){
  const timingNote='Median of per-run nearest-rank p95 values. Each run has equal weight; no frame pooling. Every CPU/GPU run must have a positive p95; an unresolved run cannot pass a configured gate even when the median is positive.';
  gate('frameP95','Frame p95 regression (%)',metrics.frameMs.regressionPct,budgets.maxFrameP95RegressionPct,timingNote);
  gate('cpuP95','CPU p95 regression (%)',metrics.cpuMs.regressionPct,budgets.maxCpuP95RegressionPct,timingNote);
- gate('gpuP95','GPU p95 regression (%)',metrics.gpuMs.regressionPct,budgets.maxGpuP95RegressionPct,timingNote+' GPU requires ≥30 measured samples in every run.',budgets.maxGpuP95RegressionPct!==null);
+ gate('gpuP95','GPU p95 regression (%)',metrics.gpuMs.regressionPct,budgets.maxGpuP95RegressionPct,timingNote+' GPU requires all 60 orbit-frame samples in every run; partial coverage can omit expensive views.',budgets.maxGpuP95RegressionPct!==null);
  gate('storage','Estimated storage regression (%)',metrics.storageBytes.regressionPct,budgets.maxStorageRegressionPct,'Compares median per-run texture/index storage estimates.');
  const span=(value)=>value&&value.validRuns===value.totalRuns?value.runP95.spreadPct:null,combined=(m)=>span(m.baseline)===null||span(m.candidate)===null?null:Math.max(span(m.baseline),span(m.candidate));
  const spreadNote='Worst of baseline and candidate run p95 spread: (maximum − minimum) / median × 100. A failed or unavailable stability budget means rerun under comparable conditions.';
@@ -150,7 +152,7 @@ export function compareSuites(baseline,candidate,budgets=SUITE_BUDGETS){
  if(b[0].scene.name!==c[0].scene.name||b[0].scene.points!==c[0].scene.points)warnings.push('Scene label or point count differs; verify intended candidate asset and bounds.');
  if(b[0].renderer.id!==c[0].renderer.id||b[0].renderer.version!==c[0].renderer.version)warnings.push('Renderer ID/version differs; verify adapter and protocol compatibility.');
  if(b[0].settings.rawPoints!==c[0].settings.rawPoints)warnings.push('Raw-point and Gaussian modes are not visually equivalent.');
- if(metrics.gpuMs.regressionPct===null)warnings.push('GPU comparison unavailable: every run in both variants needs ≥30 completed non-disjoint samples and positive p95.');
+ if(metrics.gpuMs.regressionPct===null)warnings.push('GPU comparison unavailable: every run in both variants needs all 60 completed non-disjoint samples and positive p95. Re-capture partial runs.');
  if(metrics.cpuMs.regressionPct===null)warnings.push('CPU comparison unavailable: at least one run has zero p95, which may reflect browser timer resolution.');
  return {schema:SUITE_REPORT_SCHEMA,baseline:metadata(b),candidate:metadata(c),protocol:structuredClone(b[0].protocol),budgets,metrics,checks,passed:checks.every(x=>!x.required||x.status==='pass'),warnings};
 }

@@ -12,7 +12,10 @@ const PROTOCOL = Object.freeze({
 });
 const MAX_BYTES = 2 * 1024 * 1024 * 1024;
 const MAX_POINTS = 100_000_000;
-const MIN_GPU_SAMPLES = 30;
+// v1 captures do not carry frame indices for partial GPU samples. Built-in
+// capture polls its query queue in order, so missing tail results can bias p95.
+// Only complete orbit coverage qualifies for a relative GPU comparison.
+export const GPU_REQUIRED_SAMPLES = PROTOCOL.frames;
 const fail = (path, message) => { throw new TypeError(path + ': ' + message); };
 function record(value, keys, path) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) fail(path, 'expected an object');
@@ -101,9 +104,10 @@ export function regressionPct(b,c) {
   const pct=(c-b)/b*100;
   return Number.isFinite(pct)?pct:null;
 }
-function timing(b,c,requirePositive=false) {
+function timing(b,c,requirePositive=false,requiredSamples=null) {
   const baseline=stats(b),candidate=stats(c);
-  const usable=baseline&&candidate&&(!requirePositive||(baseline.p95>0&&candidate.p95>0));
+  const usable=baseline&&candidate&&(!requirePositive||(baseline.p95>0&&candidate.p95>0))&&
+    (requiredSamples===null||(baseline.samples===requiredSamples&&candidate.samples===requiredSamples));
   return {baseline,candidate,regressionPct:usable?regressionPct(baseline.p95,candidate.p95):null};
 }
 function scalarMetric(b,c){return {baseline:b,candidate:c,regressionPct:regressionPct(b,c)};}
@@ -128,7 +132,7 @@ export function compareCaptures(baseline,candidate,budgets=DEFAULT_BUDGETS) {
   const frames=baseline.snapshots.map((s,i)=>({frame:s.frame,mae:snapshotMAE(s.rgba,candidate.snapshots[i].rgba,baseline.protocol.background)}));
   const worst=frames.reduce((a,x)=>x.mae>a.mae?x:a);
   const metrics={
-    frameMs:timing(b.frameMs,c.frameMs),cpuMs:timing(b.cpuMs,c.cpuMs,true),gpuMs:timing(b.gpuMs,c.gpuMs,true),
+    frameMs:timing(b.frameMs,c.frameMs),cpuMs:timing(b.cpuMs,c.cpuMs,true),gpuMs:timing(b.gpuMs,c.gpuMs,true,GPU_REQUIRED_SAMPLES),
     storageBytes:scalarMetric(b.storageBytes,c.storageBytes),
     submittedSplats:scalarMetric(b.submittedSplats,c.submittedSplats),
     image:{cameraAlignment:alignment,meanMAE:frames.reduce((s,m)=>s+m.mae,0)/frames.length,worstMAE:worst.mae,worstFrame:worst.frame,frames},
@@ -143,9 +147,9 @@ export function compareCaptures(baseline,candidate,budgets=DEFAULT_BUDGETS) {
   check('cpuP95','CPU submission p95 regression (%)',metrics.cpuMs.regressionPct,budgets.maxCpuP95RegressionPct,metrics.cpuMs.regressionPct===null?'A zero CPU p95 may reflect browser timer resolution; required gate unavailable.':pctNote);
   check('storage','Estimated storage regression (%)',metrics.storageBytes.regressionPct,budgets.maxStorageRegressionPct,pctNote);
   check('image','Mean image MAE (0–1)',alignment==='different'?null:metrics.image.meanMAE,budgets.maxImageMAE,alignment==='different'?'Recorded orbit target or distance differs. Re-capture at a matching camera frame; displayed image statistics are diagnostic only.':'Mean absolute RGB difference after compositing each 32 × 32 RGBA snapshot over the fixed background; equal weighting over frames 0, 20 and 40. This is a coarse indicator, not a perceptual quality metric.');
-  const sufficient=metrics.gpuMs.baseline?.samples>=MIN_GPU_SAMPLES && metrics.gpuMs.candidate?.samples>=MIN_GPU_SAMPLES&&metrics.gpuMs.regressionPct!==null;
+  const sufficient=metrics.gpuMs.baseline?.samples===GPU_REQUIRED_SAMPLES && metrics.gpuMs.candidate?.samples===GPU_REQUIRED_SAMPLES&&metrics.gpuMs.regressionPct!==null;
   check('gpuP95','GPU time p95 regression (%)',sufficient?metrics.gpuMs.regressionPct:null,budgets.maxGpuP95RegressionPct,
-    budgets.maxGpuP95RegressionPct===null?'GPU budget disabled; only real timer samples are reported.': !sufficient?'GPU budget requires at least 30 measured samples and nonzero p95 in each capture. Missing or insufficient data cannot pass a configured gate.':pctNote,
+    budgets.maxGpuP95RegressionPct===null?'GPU budget disabled; only real timer samples are reported.': !sufficient?'GPU budget requires all 60 orbit-frame samples and positive p95 in each capture. Partial arrays do not identify matching frames, so recapture before gating.':pctNote,
     budgets.maxGpuP95RegressionPct!==null);
   const warnings=[
     'No hardware equivalence is inferred beyond matching reported environment IDs and timers.',
@@ -154,7 +158,7 @@ export function compareCaptures(baseline,candidate,budgets=DEFAULT_BUDGETS) {
   ];
   if(alignment==='unknown')warnings.push('One or both captures have no recorded camera frame (legacy schema); camera alignment is unverified.');
   if(alignment==='different')warnings.push('Recorded camera target/distance differs. Image gates cannot pass. Match the baseline camera, then re-capture.');
-  if(!sufficient) warnings.push('GPU p95 is only descriptive with fewer than 30 valid samples or zero p95 in either capture; a configured GPU gate is unavailable.');
+  if(!sufficient) warnings.push('GPU p95 is only descriptive without all 60 orbit-frame samples and positive p95 in both captures; a configured GPU gate is unavailable. Partial coverage can omit expensive views.');
   if(baseline.scene.name!==candidate.scene.name||baseline.scene.points!==candidate.scene.points) warnings.push('Scene labels/counts differ; verify they represent the same intended asset or optimization variant.');
   if(baseline.scene.fingerprint&&candidate.scene.fingerprint&&baseline.scene.fingerprint!==candidate.scene.fingerprint) warnings.push('Scene attribute fingerprints differ; verify the candidate is the intended optimization variant.');
   if(!baseline.scene.fingerprint||!candidate.scene.fingerprint) warnings.push('Scene attribute fingerprint not available for one or both captures; labels and counts alone are not proof of equality.');

@@ -78,6 +78,22 @@ test('GPU completion required for configured suite gate; zero CPU timing cannot 
  b.runs.forEach(r=>r.measurements.cpuMs.fill(0));c.runs.forEach(r=>r.measurements.cpuMs.fill(0));
  report=compareSuites(b,c);assert.equal(gate(report,'cpuP95').status,'unavailable');assert.equal(report.passed,false);
 });
+test('one partial GPU run cannot hide behind qualified repeated runs',()=>{
+ const b=suite([16,16,16]),c=suite([16,16,16],3),budgets={...SUITE_BUDGETS,maxGpuP95RegressionPct:10};
+ for(const length of [30,59]){
+  c.runs[2].measurements.gpuMs=Array(length).fill(1);
+  const r=compareSuites(b,c,budgets);
+  assert.equal(r.metrics.gpuMs.candidate.perRun[2].samples,length);
+  assert.equal(r.metrics.gpuMs.candidate.perRun[2].p95,1);
+  assert.equal(r.metrics.gpuMs.candidate.perRun[2].qualified,false);
+  assert.equal(r.metrics.gpuMs.candidate.validRuns,2);
+  assert.equal(r.metrics.gpuMs.regressionPct,null);
+  assert.equal(gate(r,'gpuP95').status,'unavailable');assert.equal(r.passed,false);
+  assert.equal(compareSuites(b,c).passed,true);
+ }
+ c.runs[2].measurements.gpuMs=Array(60).fill(2);
+ assert.equal(compareSuites(b,c,budgets).passed,true);
+});
 test('one unresolved run cannot hide behind the positive suite median or a relaxed spread budget',()=>{
  const b=suite([16,16,16]),c=suite([16,16,16],3);
  const budgets={...SUITE_BUDGETS,maxGpuP95RegressionPct:10,maxCpuP95SpreadPct:150};
@@ -150,6 +166,11 @@ test('suite CLI packs, compares, exits with gate statuses, never overwrites exis
   const gated=cli('compare',baseline,candidate,'--budgets',budgetFile);
   assert.equal(gated.status,1,gated.stderr);
   assert.equal(gate(JSON.parse(gated.stdout),'gpuP95').status,'unavailable');
+  unresolved.runs[2].measurements.gpuMs=Array(59).fill(1);
+  await writeFile(candidate,JSON.stringify(unresolved));
+  const partialGate=cli('compare',baseline,candidate,'--budgets',budgetFile);
+  assert.equal(partialGate.status,1,partialGate.stderr);
+  assert.equal(gate(JSON.parse(partialGate.stdout),'gpuP95').status,'unavailable');
   const alias=join(tmp,'alias.json');await link(baseline,alias);
   assert.equal(cli('compare',baseline,baseline,'--json',alias).status,2);
   assert.equal(JSON.parse(await readFile(baseline,'utf8')).schema,'splatfield.suite.v1');
