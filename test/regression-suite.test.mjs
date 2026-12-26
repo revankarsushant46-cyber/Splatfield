@@ -78,6 +78,30 @@ test('GPU completion required for configured suite gate; zero CPU timing cannot 
  b.runs.forEach(r=>r.measurements.cpuMs.fill(0));c.runs.forEach(r=>r.measurements.cpuMs.fill(0));
  report=compareSuites(b,c);assert.equal(gate(report,'cpuP95').status,'unavailable');assert.equal(report.passed,false);
 });
+test('one unresolved run cannot hide behind the positive suite median or a relaxed spread budget',()=>{
+ const b=suite([16,16,16]),c=suite([16,16,16],3);
+ const budgets={...SUITE_BUDGETS,maxGpuP95RegressionPct:10,maxCpuP95SpreadPct:150};
+ c.runs[2].measurements.gpuMs.fill(0);
+ let r=compareSuites(b,c,budgets);
+ assert.equal(r.metrics.gpuMs.candidate.p95,2);
+ assert.equal(r.metrics.gpuMs.candidate.perRun[2].p95,0);
+ assert.equal(r.metrics.gpuMs.candidate.perRun[2].qualified,false);
+ assert.equal(r.metrics.gpuMs.candidate.validRuns,2);
+ assert.equal(gate(r,'gpuP95').status,'unavailable');assert.equal(r.passed,false);
+ // GPU remains optional in the default policy.
+ assert.equal(compareSuites(b,c).passed,true);
+ c.runs[2].measurements.gpuMs.fill(2);
+ b.runs[0].measurements.cpuMs.fill(0);
+ r=compareSuites(b,c,budgets);
+ assert.equal(r.metrics.cpuMs.baseline.p95,3);
+ assert.equal(r.metrics.cpuMs.baseline.validRuns,2);
+ assert.equal(r.metrics.cpuMs.baseline.perRun[0].qualified,false);
+ assert.equal(gate(r,'cpuP95').status,'unavailable');
+ assert.equal(gate(r,'cpuSpread').status,'unavailable');
+ assert.equal(r.passed,false);
+ b.runs[0].measurements.cpuMs.fill(3);
+ assert.equal(compareSuites(b,c,budgets).passed,true);
+});
 test('isolated visual error is not hidden by aggregate mean; repeatability fails on nondeterminism',()=>{
  const b=suite([16,16,16]),c=suite([16,16,16],3);
  c.runs[2].snapshots[1].rgba=Array.from({length:4096},(_,i)=>[255,80,120,255][i%4]);
@@ -117,6 +141,15 @@ test('suite CLI packs, compares, exits with gate statuses, never overwrites exis
   const report=JSON.parse(await readFile(json,'utf8'));assert.equal(report.passed,false);assert.equal(report.metrics.frameMs.regressionPct,25);
   assert.match(await readFile(html,'utf8'),/FAIL/);
   const success=cli('compare',baseline,baseline);assert.equal(success.status,0);
+  // Required GPU coverage cannot pass merely because two of three runs
+  // yield a positive median. The CLI returns the same fail-closed verdict.
+  const unresolved=suite([16,16,16],3);unresolved.runs[2].measurements.gpuMs.fill(0);
+  await writeFile(candidate,JSON.stringify(unresolved));
+  const budgetFile=join(tmp,'gpu-budget.json');
+  await writeFile(budgetFile,JSON.stringify({maxGpuP95RegressionPct:10}));
+  const gated=cli('compare',baseline,candidate,'--budgets',budgetFile);
+  assert.equal(gated.status,1,gated.stderr);
+  assert.equal(gate(JSON.parse(gated.stdout),'gpuP95').status,'unavailable');
   const alias=join(tmp,'alias.json');await link(baseline,alias);
   assert.equal(cli('compare',baseline,baseline,'--json',alias).status,2);
   assert.equal(JSON.parse(await readFile(baseline,'utf8')).schema,'splatfield.suite.v1');
