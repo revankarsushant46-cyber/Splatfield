@@ -10,7 +10,7 @@
 <header class="topbar">
  <div class="brand"><svg width="38" height="38" viewBox="0 0 40 40" fill="none" aria-hidden="true"><rect x="1" y="1" width="38" height="38" rx="11" fill="#e9e1ee" stroke="#c9b9d1"/><path d="M7 27 19 6m-7 27L31 10m-5 23 8-20" stroke="#654f76" stroke-width="2.2" stroke-linecap="round"/><ellipse cx="16" cy="22" rx="9" ry="4.2" transform="rotate(-48 16 22)" stroke="#9683a5" stroke-opacity=".65"/><circle cx="29" cy="20" r="3.1" fill="#6c537d"/></svg><div class="wordmark">splatfield<span>.</span><small>3D SCENE STUDIO</small></div></div>
  <div class="crumb"><span>Workspace</span><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><strong>Rendering studio</strong></div>
- <div class="head-actions"><span id="gpu-state" class="system-state"><i></i> Initializing renderer</span><button class="button secondary" id="reset-camera"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 8a6.4 6.4 0 1 1 1.8 6.4M4 3v5h5" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg> Reset view</button><label class="button primary" for="import-ply"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13V3m-4 4 4-4 4 4M4 13v4h12v-4" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg> Import PLY</label><input type="file" id="import-ply" accept=".ply" class="visually-hidden" aria-label="Import a local PLY point cloud"></div>
+ <div class="head-actions"><button class="button secondary" id="open-regression"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16h14M4 12l4-5 3 3 5-6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M13 4h3v3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg> Regression lab</button><span id="gpu-state" class="system-state"><i></i> Initializing renderer</span><button class="button secondary" id="reset-camera"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 8a6.4 6.4 0 1 1 1.8 6.4M4 3v5h5" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg> Reset view</button><label class="button primary" for="import-ply"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13V3m-4 4 4-4 4 4M4 13v4h12v-4" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg> Import PLY</label><input type="file" id="import-ply" accept=".ply" class="visually-hidden" aria-label="Import a local PLY point cloud"></div>
 </header>
 <main class="workspace">
  <section class="stage" aria-label="Interactive 3D viewport">
@@ -40,8 +40,44 @@
   </section>
   <section class="panel scene-info"><div class="panel-title"><h2>Scene source</h2><button class="text-button" id="load-scene">Load Atrium</button></div><div class="source-row"><div class="source-thumb"><img src="./atrium-reference.png" alt="Atrium synthetic scene thumbnail"></div><div class="source-copy"><strong id="source-name">Atrium Study</strong><span id="source-type">Procedural architecture</span><small id="source-count">Preparing scene…</small></div></div><p class="help">Import local XYZ/RGB or uncompressed 3DGS PLY (ASCII or little-endian binary; 250k points / 32 MiB maximum). 3DGS rotation, scale and opacity are supported; higher spherical harmonics are ignored (DC color only).</p></section>
  </aside>
- <footer><span>LOCAL SESSION <span class="footer-sep">/</span> NO UPLOADS · NO TRAINING</span><span class="limit-note">GPU covariance projection · CPU depth sorting</span><span>Splatfield v0.2 · MIT</span></footer>
+ <footer><span>LOCAL SESSION <span class="footer-sep">/</span> NO UPLOADS · NO TRAINING</span><span class="limit-note">GPU covariance projection · CPU depth sorting</span><span>Splatfield v0.3 · MIT</span></footer>
 </main>
+
+<dialog id="regression-dialog" class="regression-dialog" aria-labelledby="regression-title">
+ <header class="regression-head">
+  <div><h2 id="regression-title">Regression lab</h2><p>Re-run the same orbit and compare two actual captures.</p></div>
+  <button class="button secondary" id="regression-close" aria-label="Close regression lab">Back to studio</button>
+ </header>
+ <div class="regression-body">
+  <div class="regression-protocol">
+   <div><strong>Orbit v1</strong><p>12 warm-up frames · 60 measured frames · 3 separate image samples</p></div>
+   <div class="reg-protocol-meta"><span>800 × 450 logical pixels</span><span>32 × 32 image samples</span></div>
+  </div>
+  <p id="regression-context" class="regression-context">Live renderer status will appear here.</p>
+  <div class="regression-slots">
+   <section class="reg-slot" aria-labelledby="reg-baseline-title"><div class="reg-slot-head"><h3 id="reg-baseline-title">Baseline</h3><span class="reg-slot-state" id="reg-baseline-state">Empty</span></div><p id="reg-baseline-meta"></p><div class="reg-slot-actions"><button class="button primary" id="reg-baseline-capture">Capture baseline</button><label class="button secondary" for="reg-baseline-file">Import JSON</label><input type="file" class="visually-hidden" id="reg-baseline-file" accept=".json,application/json" aria-label="Import baseline capture JSON"><button class="text-button" id="reg-baseline-save">Save JSON</button></div></section>
+   <section class="reg-slot" aria-labelledby="reg-candidate-title"><div class="reg-slot-head"><h3 id="reg-candidate-title">Candidate</h3><span class="reg-slot-state" id="reg-candidate-state">Empty</span></div><p id="reg-candidate-meta"></p><div class="reg-slot-actions"><button class="button primary" id="reg-candidate-capture">Capture candidate</button><label class="button secondary" for="reg-candidate-file">Import JSON</label><input type="file" class="visually-hidden" id="reg-candidate-file" accept=".json,application/json" aria-label="Import candidate capture JSON"><button class="text-button" id="reg-candidate-save">Save JSON</button></div></section>
+  </div>
+  <div class="regression-running"><p id="regression-status" role="status" aria-live="polite">No measurements recorded. Start with a baseline.</p><progress id="regression-progress" hidden aria-label="Capture progress" max="60" value="0"></progress><button class="button secondary" id="regression-cancel" hidden>Cancel capture</button></div>
+  <section class="regression-budgets" aria-labelledby="budget-title">
+   <div class="reg-section-head"><div><h3 id="budget-title">Regression budgets</h3><p>Maximum allowed increase vs. baseline. A blank GPU threshold is optional.</p></div><button class="button primary" id="regression-compare" disabled>Compare captures</button></div>
+   <div class="reg-budget-grid">
+    <label for="reg-budget-frame">Frame p95 (%)<input type="number" id="reg-budget-frame" min="0" max="10000" step=".1" required></label>
+    <label for="reg-budget-cpu">CPU p95 (%)<input type="number" id="reg-budget-cpu" min="0" max="10000" step=".1" required></label>
+    <label for="reg-budget-storage">Storage (%)<input type="number" id="reg-budget-storage" min="0" max="10000" step=".1" required></label>
+    <label for="reg-budget-image">Image MAE (0–1)<input type="number" id="reg-budget-image" min="0" max="1" step=".001" required></label>
+    <label for="reg-budget-gpu">GPU p95 (%)<input type="number" id="reg-budget-gpu" min="0" max="10000" step=".1" placeholder="Optional"></label>
+   </div>
+  </section>
+  <section id="regression-result" hidden aria-labelledby="regression-result-title" class="regression-result">
+   <div class="reg-section-head"><div><h3 id="regression-result-title">Comparison report</h3><div class="reg-verdict" id="regression-verdict"></div></div><div class="reg-report-actions"><button class="button secondary" id="regression-json">Export JSON</button><button class="button secondary" id="regression-html">Export HTML</button><button class="text-button" id="regression-budgets">Save budgets JSON</button></div></div>
+   <ul id="regression-checks" class="reg-check-list" aria-label="Budget checks"></ul>
+   <div class="reg-table-wrap"><table class="reg-table"><caption class="visually-hidden">Measured baseline and candidate data</caption><thead><tr><th scope="col">Measurement</th><th scope="col">Baseline</th><th scope="col">Candidate</th><th scope="col">Change</th></tr></thead><tbody id="regression-results-body"></tbody></table></div>
+   <div class="reg-image-heading"><h3>Matching camera samples</h3><p id="regression-image-note"></p></div><div id="regression-snapshots" class="reg-snapshots"></div><ul id="regression-warnings" class="reg-warnings" hidden></ul>
+  </section>
+  <p class="regression-footnote">The orbit is normalized to scene bounds; compare the same asset (or an optimized variant) on the same browser and GPU, at the same scale when evaluating visual fidelity. Frame intervals include browser/compositor scheduling; CPU submission is not GPU execution time. GPU timing uses available asynchronous timer queries only. Storage is a texture and index estimate, not total VRAM. Image samples measure coarse color differences, not perceptual quality. Nothing leaves this browser unless you export it.</p>
+ </div>
+</dialog>
 <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
 <script type="module" src="./app.mjs"></script>
 </body></html>

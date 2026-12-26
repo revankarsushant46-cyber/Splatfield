@@ -1,6 +1,6 @@
 # Splatfield
 
-An offline **experimental anisotropic Gaussian rendering laboratory**. Explore an original procedurally seeded architectural atrium, orbit and pan the camera, change density and Gaussian footprint, compare resolution settings, and import bounded local point clouds or uncompressed trained 3DGS PLY files.
+An offline **experimental Gaussian rendering and performance regression laboratory**. Explore an original procedurally seeded architectural atrium, orbit and pan the camera, change density and Gaussian footprint, compare resolution settings, and import bounded local point clouds or uncompressed trained 3DGS PLY files.
 
 ## What the engine does
 
@@ -43,6 +43,33 @@ Try the included original analytic fixture **`examples/oriented-gaussians.ply`**
 Observed FPS and frame interval use requestAnimationFrame timestamps, not a benchmark or GPU timer. CPU submission measures JavaScript draw work only, which may include sorting; it does not measure completed GPU execution. Submitted splat count is exact for the draw call, not necessarily visible after shader/viewport clipping.
 
 GPU storage estimate counts actual allocated RGBA32F geometry and RGBA8 color texture bytes (including row padding), plus the uploaded active index array; actual driver allocation, JavaScript heap and framebuffer costs are excluded. No API keys, telemetry uploads or remote assets.
+
+
+## Regression lab (v0.3)
+
+Run repeatable, local baseline/candidate captures from the **Regression lab** in the workspace. Start with your baseline renderer settings and scene, capture Baseline, close the lab, change settings (or import a spatially aligned candidate scene), reopen and capture Candidate. Export each capture as JSON to keep it or compare it on the same machine after changing the renderer. No data is uploaded.
+
+The fixed orbit-v1 protocol runs 12 warm-up frames, then measures 60 actual animation-frame intervals and JavaScript submission samples at an 800 × 450 logical viewport (DPR 1; render scale is configurable). GPU execution samples are obtained asynchronously using `EXT_disjoint_timer_query_webgl2` when supported, never invented. The three image snapshots at frames 0, 20 and 40 are captured separately from the timed pass, composited against a fixed background and downsampled to 32 × 32 RGBA. The reported image metric is normalized mean absolute RGB error; it is not a perceptual metric or a ground-truth reconstruction score.
+
+Compare saved captures in the browser even when WebGL2 is not available. Environment IDs and capture protocols must match, but identical IDs cannot prove hardware equivalence. Run both captures in the foreground on the same device and browser under similar load. Spatially align optimized scene variants; the camera is normalized relative to scene bounds. This first capture path uses Splatfield's own renderer; other applications can export the documented schema, but Spark/SuperSplat adapters are not implemented yet. Save multiple captures for independent repetitions and interpret noisy results cautiously.
+
+### Command-line regression gate
+
+Try the interface and gate without hardware using an explicitly synthetic pair: `node examples/generate-regression-fixtures.mjs ./regression-fixtures`. Import the two generated JSON files in the lab (or pass them to the CLI). These are **not measurements**; the candidate is deliberately worse to show a failed gate.
+
+```sh
+node cli/compare.mjs baseline.json candidate.json --json report.json --html report.html
+```
+
+Exit 0 means every required budget passed, 1 means a required regression or measurement was unavailable/failed, and 2 means invalid input. Default relative p95 limits: frame interval +20%, CPU draw submission +25%, storage +20%; normalized mean image MAE <=0.03. GPU budget is optional unless set. With a configured GPU budget, both captures must contain at least 30 valid samples; otherwise the gate fails closed.
+
+Customize a run with `--budgets budgets.json`, e.g.:
+
+```json
+{"maxFrameP95RegressionPct":10,"maxCpuP95RegressionPct":15,"maxStorageRegressionPct":10,"maxImageMAE":0.02,"maxGpuP95RegressionPct":15}
+```
+
+Generate the JSON/HTML report on the developer's benchmark runner after obtaining genuine comparable browser captures. Running the comparator in CI checks budgets on those captures; it does **not** automatically run a GPU browser benchmark on GitHub-hosted runners. This repo's unit tests exercise the gate using explicitly synthetic data, and the Mesa shader integration checks real shader rasterization separately. GPU-dependent capture, frame throughput and image quality on real devices remain to be measured there.
 
 ## Tests
 
