@@ -1,20 +1,8 @@
 #!/usr/bin/env node
-import {open,unlink} from 'node:fs/promises';
-import {resolve} from 'node:path';
+import {boundedJson,writeNewOutputs} from './io.mjs';
 import {SUITE_BUDGETS,createSuite,compareSuites,suiteReportHtml,MIN_RUNS,MAX_RUNS} from '../web/regression-suite.mjs';
 const USAGE='Usage:\n  node cli/suite.mjs pack run1.json run2.json run3.json [more.json ...] [--json suite.json]\n  node cli/suite.mjs compare baseline.suite.json candidate.suite.json [--budgets budgets.json] [--json report.json] [--html report.html]\nPack 3–9 independent captures. Compare equal-sized suites. Exit 0 success, 1 failed required budget, 2 invalid input or I/O error. Outputs must be new paths.';
 const CAPTURE_LIMIT=2*1024*1024,SUITE_LIMIT=8*1024*1024,BUDGET_LIMIT=16*1024;
-async function boundedJson(path,limit){
- const fd=await open(path,'r');
- try{
-  const st=await fd.stat();if(!st.isFile())throw new Error(path+': expected regular file');
-  if(st.size>limit)throw new Error(path+': JSON file exceeds '+limit+' bytes');
-  const buffer=Buffer.alloc(limit+1);let total=0;
-  while(total<buffer.length){const {bytesRead}=await fd.read(buffer,total,buffer.length-total,total);if(!bytesRead)break;total+=bytesRead;}
-  if(total>limit)throw new Error(path+': JSON file exceeds '+limit+' bytes');
-  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(buffer.subarray(0,total)));
- }finally{await fd.close();}
-}
 function parse(args,allowed){
  const files=[],options=Object.create(null);
  for(let i=0;i<args.length;i++){
@@ -26,21 +14,6 @@ function parse(args,allowed){
   }else files.push(arg);
  }
  return {files,options};
-}
-// Only new files; avoids overwriting inputs or pre-existing symlink/hardlink
-// aliases and avoids leaving a partial multi-file report on reservation failure.
-async function writeNewOutputs(outputs){
- const paths=outputs.map(o=>resolve(o.path));
- if(new Set(paths).size!==paths.length)throw new Error('Output paths must be distinct.');
- const created=[];
- try{
-  for(const o of outputs){const fd=await open(o.path,'wx');created.push({path:o.path,fd});}
-  for(let i=0;i<created.length;i++)await created[i].fd.writeFile(outputs[i].content,'utf-8');
- }catch(e){
-  for(const c of created){await c.fd.close().catch(()=>{});await unlink(c.path).catch(()=>{});}
-  throw e;
- }
- for(const c of created)await c.fd.close();
 }
 async function main(args){
  if(args.length===1&&['--help','-h'].includes(args[0])){console.log(USAGE);return 0;}

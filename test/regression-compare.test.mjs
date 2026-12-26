@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,readFile,rm,link,symlink,access} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -159,6 +159,20 @@ test('CLI writes JSON and HTML reports, uses 0/1/2 exit statuses, rejects overla
     await writeFile(budgets,JSON.stringify({maxFrameP95RegressionPct:60}));
     p=run(bp,cp,'--budgets',budgets);assert.equal(p.status,0,p.stderr);
     p=run(bp,cp,'--json',bp);assert.equal(p.status,2);assert.equal(JSON.parse(await readFile(bp,'utf8')).schema,'splatfield.capture.v1');
+    const original=await readFile(bp,'utf8');
+    const hard=join(dir,'hard-alias.json'),sym=join(dir,'symlink.json'),newReport=join(dir,'new-report.json');
+    await link(bp,hard);
+    p=run(bp,cp,'--json',hard);assert.equal(p.status,2,p.stderr);assert.match(p.stderr,/already exists/);
+    assert.equal(await readFile(bp,'utf8'),original);
+    if(process.platform!=='win32'){
+      await symlink(bp,sym);
+      p=run(bp,cp,'--json',sym);assert.equal(p.status,2,p.stderr);
+      assert.equal(await readFile(bp,'utf8'),original);
+    }
+    const prior=await readFile(html,'utf8');
+    p=run(bp,cp,'--json',newReport,'--html',html);assert.equal(p.status,2,p.stderr);
+    await assert.rejects(access(newReport),{code:'ENOENT'});
+    assert.equal(await readFile(html,'utf8'),prior);
     await writeFile(cp,'{}');p=run(bp,cp);assert.equal(p.status,2);assert.match(p.stderr,/required/);
     await writeFile(cp,' '.repeat(2*1024*1024+1));p=run(bp,cp);assert.equal(p.status,2);assert.match(p.stderr,/exceeds/);
     p=run(bp,cp,'--bogus',report);assert.equal(p.status,2);
