@@ -45,7 +45,7 @@
 
 <dialog id="regression-dialog" class="regression-dialog" aria-labelledby="regression-title">
  <header class="regression-head">
-  <div><h2 id="regression-title">Regression lab</h2><p>Re-run the same orbit and compare two actual captures.</p></div>
+  <div><h2 id="regression-title">Regression lab</h2><p>Record the same orbit and compare actual rendering measurements.</p></div>
   <button class="button secondary" id="regression-close" aria-label="Close regression lab">Back to studio</button>
  </header>
  <div class="regression-body">
@@ -53,10 +53,11 @@
    <div><strong>Orbit v1</strong><p>12 warm-up frames · 60 measured frames · 3 separate image samples</p></div>
    <div class="reg-protocol-meta"><span>800 × 450 logical pixels</span><span>32 × 32 image samples</span></div>
   </div>
+  <div class="reg-mode-row"><div role="group" aria-label="Comparison mode" class="reg-mode"><button class="button secondary" id="reg-mode-single" aria-pressed="true">Single capture</button><button class="button secondary" id="reg-mode-suite" aria-pressed="false">Repeated suite</button></div><label id="reg-run-count-label" hidden>Runs per variant <input id="reg-run-count" type="number" min="3" max="9" step="1" value="3" required></label></div>
   <p id="regression-context" class="regression-context">Live renderer status will appear here.</p>
   <div class="regression-slots">
-   <section class="reg-slot" aria-labelledby="reg-baseline-title"><div class="reg-slot-head"><h3 id="reg-baseline-title">Baseline</h3><span class="reg-slot-state" id="reg-baseline-state">Empty</span></div><p id="reg-baseline-meta"></p><div class="reg-slot-actions"><button class="button primary" id="reg-baseline-capture">Capture baseline</button><label class="button secondary" for="reg-baseline-file">Import JSON</label><input type="file" class="visually-hidden" id="reg-baseline-file" accept=".json,application/json" aria-label="Import baseline capture JSON"><button class="text-button" id="reg-baseline-save">Save JSON</button></div></section>
-   <section class="reg-slot" aria-labelledby="reg-candidate-title"><div class="reg-slot-head"><h3 id="reg-candidate-title">Candidate</h3><span class="reg-slot-state" id="reg-candidate-state">Empty</span></div><p id="reg-candidate-meta"></p><div class="reg-slot-actions"><button class="button primary" id="reg-candidate-capture">Capture candidate</button><label class="button secondary" for="reg-candidate-file">Import JSON</label><input type="file" class="visually-hidden" id="reg-candidate-file" accept=".json,application/json" aria-label="Import candidate capture JSON"><button class="text-button" id="reg-candidate-save">Save JSON</button></div></section>
+   <section class="reg-slot" aria-labelledby="reg-baseline-title"><div class="reg-slot-head"><h3 id="reg-baseline-title">Baseline</h3><span class="reg-slot-state" id="reg-baseline-state">Empty</span></div><p id="reg-baseline-meta"></p><div class="reg-slot-actions"><button class="button primary" id="reg-baseline-capture">Capture baseline</button><label class="button secondary" id="reg-baseline-import-label" for="reg-baseline-file">Import JSON</label><input type="file" class="visually-hidden" id="reg-baseline-file" accept=".json,application/json" aria-label="Import baseline capture or suite JSON"><button class="text-button" id="reg-baseline-save">Save JSON</button></div></section>
+   <section class="reg-slot" aria-labelledby="reg-candidate-title"><div class="reg-slot-head"><h3 id="reg-candidate-title">Candidate</h3><span class="reg-slot-state" id="reg-candidate-state">Empty</span></div><p id="reg-candidate-meta"></p><div class="reg-slot-actions"><button class="button primary" id="reg-candidate-capture">Capture candidate</button><label class="button secondary" id="reg-candidate-import-label" for="reg-candidate-file">Import JSON</label><input type="file" class="visually-hidden" id="reg-candidate-file" accept=".json,application/json" aria-label="Import candidate capture or suite JSON"><button class="text-button" id="reg-candidate-save">Save JSON</button></div></section>
   </div>
   <div class="regression-running"><p id="regression-status" role="status" aria-live="polite">No measurements recorded. Start with a baseline.</p><progress id="regression-progress" hidden aria-label="Capture progress" max="60" value="0"></progress><button class="button secondary" id="regression-cancel" hidden>Cancel capture</button></div>
   <section class="regression-budgets" aria-labelledby="budget-title">
@@ -67,6 +68,12 @@
     <label for="reg-budget-storage">Storage (%)<input type="number" id="reg-budget-storage" min="0" max="10000" step=".1" required></label>
     <label for="reg-budget-image">Image MAE (0–1)<input type="number" id="reg-budget-image" min="0" max="1" step=".001" required></label>
     <label for="reg-budget-gpu">GPU p95 (%)<input type="number" id="reg-budget-gpu" min="0" max="10000" step=".1" placeholder="Optional"></label>
+   </div>
+   <div class="reg-budget-grid reg-suite-budgets" id="reg-suite-budgets" hidden>
+    <label for="reg-budget-frame-spread">Frame p95 spread (%)<input type="number" id="reg-budget-frame-spread" min="0" max="10000" step=".1" required></label>
+    <label for="reg-budget-cpu-spread">CPU p95 spread (%)<input type="number" id="reg-budget-cpu-spread" min="0" max="10000" step=".1" required></label>
+    <label for="reg-budget-image-repeat">Within-variant image MAE<input type="number" id="reg-budget-image-repeat" min="0" max="1" step=".001" required></label>
+    <label for="reg-budget-image-worst">Worst frame MAE<input type="number" id="reg-budget-image-worst" min="0" max="1" step=".001" required></label>
    </div>
   </section>
   <section id="regression-result" hidden aria-labelledby="regression-result-title" class="regression-result">
