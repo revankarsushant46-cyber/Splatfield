@@ -51,7 +51,7 @@ Run repeatable, local baseline/candidate captures from the **Regression lab** in
 
 The fixed orbit-v1 protocol runs 12 warm-up frames, then measures 60 actual animation-frame intervals and JavaScript submission samples at an 800 × 450 logical viewport (DPR 1; render scale is configurable). GPU execution samples are obtained asynchronously using `EXT_disjoint_timer_query_webgl2` when supported, never invented. The three image snapshots at frames 0, 20 and 40 are captured separately from the timed pass, composited against a fixed background and downsampled to 32 × 32 RGBA. The reported image metric is normalized mean absolute RGB error; it is not a perceptual metric or a ground-truth reconstruction score.
 
-Compare saved captures in the browser even when WebGL2 is not available. Environment IDs and capture protocols must match, but identical IDs cannot prove hardware equivalence. Run both captures in the foreground on the same device and browser under similar load. Spatially align optimized scene variants; the camera is normalized relative to scene bounds. This first capture path uses Splatfield's own renderer; other applications can export the documented schema, but Spark/SuperSplat adapters are not implemented yet. Save multiple captures for independent repetitions and interpret noisy results cautiously.
+Compare saved captures in the browser even when WebGL2 is not available. Environment IDs and capture protocols must match, but identical IDs cannot prove hardware equivalence. Run both captures in the foreground on the same device and browser under similar load. Spatially align optimized scene variants; the camera is normalized relative to scene bounds. This first capture path uses Splatfield's own renderer; other applications can export the documented schema, but Spark/SuperSplat adapters are not implemented yet. Use the repeated-run suite CLI below to aggregate independent captures and explicitly gate instability.
 
 ### Command-line regression gate
 
@@ -70,6 +70,38 @@ Customize a run with `--budgets budgets.json`, e.g.:
 ```
 
 Generate the JSON/HTML report on the developer's benchmark runner after obtaining genuine comparable browser captures. Running the comparator in CI checks budgets on those captures; it does **not** automatically run a GPU browser benchmark on GitHub-hosted runners. This repo's unit tests exercise the gate using explicitly synthetic data, and the Mesa shader integration checks real shader rasterization separately. GPU-dependent capture, frame throughput and image quality on real devices remain to be measured there.
+
+
+## Repeat-run regression suites (v0.4, CLI-first)
+
+Single capture results can be noisy. The new suite format `splatfield.suite.v1` contains **3–9 independent** captures of the same variant. Use the existing browser's capture and Save JSON controls repeatedly to collect each run. For example, capture baseline three times at identical settings, then capture candidate three times with the intended change. Prefer alternating run order and comparable thermal/load conditions; do not simply edit timestamps or duplicate captures. The browser panel still compares single captures. Suite packing and aggregate comparison are provided by the CLI, with no dependency or GPU access needed for the comparison itself.
+
+```sh
+node cli/suite.mjs pack base-1.json base-2.json base-3.json --json baseline.suite.json
+node cli/suite.mjs pack cand-1.json cand-2.json cand-3.json --json candidate.suite.json
+node cli/suite.mjs compare baseline.suite.json candidate.suite.json --json suite-report.json --html suite-report.html
+```
+
+Outputs must be new files. Exit 0 passes every required gate, exit 1 means a regression/stability/quality gate failed or required data was unavailable, and exit 2 means input or I/O failure. The suite CLI bounds input JSON (2 MiB per capture, 8 MiB per suite) and refuses duplicate timestamps, mixed renderer/scene settings within a suite, unequal run counts across variants, or differing environments. These checks catch consistency mistakes but do not certify independent measurement or hardware identity.
+
+The run, not the frame, is the sampling unit. Each run contributes its own nearest-rank p50/p95; the report takes the median of those values, retains individual p95 values, range and median absolute deviation (MAD), and gates excessive spread as well as performance regression. GPU p95 comparisons require at least 30 valid measured samples in **every** run and nonzero median p95 for both variants; GPU gates are optional unless configured. CPU median p95 of zero is treated as unavailable (e.g. timer resolution).
+
+The image comparison calculates all cross-variant pairs at matching camera samples. Reported mean MAE weights each pair/frame equally; the worst frame and pair are recorded. A separate within-variant repeatability metric checks the maximum image departure across distinct runs of the same variant. These are coarse 32 × 32 composited color scores, not perceptual or ground-truth reconstruction metrics.
+
+Default suite-only thresholds (plus the single-run budgets above):
+
+| Budget | Default | Interpretation |
+| --- | ---: | --- |
+| `maxFrameP95SpreadPct` | 35 | Maximum run p95 spread in either variant, (max − min) / median × 100 |
+| `maxCpuP95SpreadPct` | 50 | Same stability test for CPU submission |
+| `maxImageRepeatabilityMAE` | 0.005 | Maximum within-variant matching-frame color error |
+| `maxWorstFrameMAE` | 0.06 | Maximum matching-frame error across any baseline/candidate run pair |
+
+Override thresholds with `--budgets budgets.json` when the asset and device justify it. A stability failure is a reason to repeat controlled measurements, not proof of a renderer bug. Run spread and MAD describe variability; they are not confidence intervals or statistical significance estimates.
+
+New browser captures include a local SHA-256 fingerprint of the **rendered scene attributes** (canonical, length-delimited positions, colors, radii, covariance and trained-state flag); it is not the original file hash or a provenance signature. Web Crypto unavailable or older captures have no fingerprint. Legacy captures remain valid, with an explicit identity warning. A suite rejects differing fingerprints within a variant, while comparisons can intentionally use a changed fingerprint for an optimized asset. The browser still exports single captures; the reusable `captureSuite` helper coordinates independent capture callbacks for future integrations. There is no new Spark/SuperSplat adapter, no automatic hardware runner, and no measured GPU speedup.
+
+Suite unit/CLI tests use explicitly synthetic fixtures, including noisy runs, incomplete GPU measurements, mismatched identity, isolated image artifacts and clobber protection. Local benchmark values must come from actual independent runs. CI validates logic and shaders separately; it does not certify real device throughput.
 
 ## Tests
 

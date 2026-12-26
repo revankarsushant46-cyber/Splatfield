@@ -1,6 +1,6 @@
 // Repeatable, local browser capture. Observed measurements, never estimated FPS.
 export const PROTOCOL=Object.freeze({path:'orbit-v1',frames:60,warmup:12,width:800,height:450,snapshotSize:32,snapshotIndices:Object.freeze([0,20,40]),background:Object.freeze([213,202,187])});
-export const CAPTURE_RENDERER=Object.freeze({id:'splatfield-webgl2',version:'0.3.0'});
+export const CAPTURE_RENDERER=Object.freeze({id:'splatfield-webgl2',version:'0.4.0'});
 
 // Normalize camera framing by scene bounds, not the current interactive camera.
 // Optimized variants compare relative to their own bounding boxes; scene changes
@@ -36,6 +36,32 @@ export function downsampleRGBA(bytes,width,height,size=PROTOCOL.snapshotSize,bac
   const idx=(y*size+x)*4;for(let k=0;k<3;k++)out[idx+k]=Math.round(sum[k]/count);out[idx+3]=255;
  }
  return out;
+}
+
+
+// Canonical, order-sensitive SHA-256 of rendered attributes, not the source
+// PLY bytes. Hashing is outside timing and never uploads anything. Older or
+// insecure contexts can have no Web Crypto; missing identity stays explicit.
+export async function sceneFingerprint(scene,subtle=globalThis.crypto?.subtle){
+ if(!subtle)return null;
+ const fields=[scene.positions,scene.colors,scene.radii,scene.covariance??new Float32Array()];
+ if(!Number.isSafeInteger(scene.count)||scene.count<1||scene.count>250000||
+  !(fields[0] instanceof Float32Array)||fields[0].length!==scene.count*3||
+  !(fields[1] instanceof Uint8Array)||fields[1].length!==scene.count*4||
+  !(fields[2] instanceof Float32Array)||fields[2].length!==scene.count||
+  !(fields[3] instanceof Float32Array)||(fields[3].length!==0&&fields[3].length!==scene.count*6))throw new Error('Invalid scene attributes for fingerprint.');
+ const bytes=new Uint8Array(28+fields.reduce((n,a)=>n+a.byteLength,0)),view=new DataView(bytes.buffer);
+ // Version marker and length-delimited, little-endian attribute order.
+ bytes.set([83,80,76,84],0);
+ view.setUint32(4,1,true);view.setUint32(8,scene.count,true);view.setUint32(12,scene.trained?1:0,true);
+ view.setUint32(16,fields[0].length,true);view.setUint32(20,fields[1].length,true);view.setUint32(24,fields[3].length,true);
+ let offset=28;
+ for(const field of fields){
+  if(field instanceof Uint8Array){bytes.set(field,offset);offset+=field.byteLength;}
+  else for(const value of field){view.setFloat32(offset,value,true);offset+=4;}
+ }
+ const digest=await subtle.digest('SHA-256',bytes);
+ return 'sha256:'+Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
 }
 
 function hashId(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return (h>>>0).toString(16).padStart(8,'0');}
@@ -87,6 +113,7 @@ function gpuTimer(gl,ext){
 export async function captureRegression({renderer,scene,sceneName,settings,signal,onProgress=()=>{},frame=nextFrame,clock=()=>performance.now(),navigator=globalThis.navigator}){
  if(!renderer?.gl||!renderer.draw)throw new Error('A live WebGL2 renderer is required to capture.');
  const gl=renderer.gl,framing=sceneFrame(scene);
+ checkAbort(signal);const fingerprint=await sceneFingerprint(scene);checkAbort(signal);
  const selected={density:Number(settings.density),footprint:Number(settings.footprint),scale:Number(settings.scale),rawPoints:!!settings.rawPoints};
  if(!(selected.density>=.05&&selected.density<=1&&selected.footprint>=.65&&selected.footprint<=1.65&&selected.scale>=.35&&selected.scale<=1))throw new Error('Invalid render settings.');
  let ext=null;try{ext=gl.getExtension('EXT_disjoint_timer_query_webgl2');}catch{}
@@ -121,6 +148,6 @@ export async function captureRegression({renderer,scene,sceneName,settings,signa
    onProgress('Capturing image samples (outside timing)',snapshots.length,PROTOCOL.snapshotIndices.length);
   }
   checkAbort(signal);
-  return {schema:'splatfield.capture.v1',renderer:{...CAPTURE_RENDERER},scene:{name:(String(sceneName||scene.source||'Scene').replace(/[\x00-\x1f\x7f]/g,' ').trim().slice(0,100)||'Scene'),points:scene.count},protocol:JSON.parse(JSON.stringify(PROTOCOL)),settings:selected,measurements,snapshots,environment,capturedAt:new Date().toISOString()};
+  return {schema:'splatfield.capture.v1',renderer:{...CAPTURE_RENDERER},scene:{name:(String(sceneName||scene.source||'Scene').replace(/[\x00-\x1f\x7f]/g,' ').trim().slice(0,100)||'Scene'),points:scene.count,...(fingerprint?{fingerprint}:{})},protocol:JSON.parse(JSON.stringify(PROTOCOL)),settings:selected,measurements,snapshots,environment,capturedAt:new Date().toISOString()};
  }finally{timer.dispose();}
 }

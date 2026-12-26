@@ -38,7 +38,8 @@ export function validateCapture(capture) {
   if (capture.schema !== 'splatfield.capture.v1') fail('capture.schema', 'unsupported capture version');
   record(capture.renderer, ['id','version'], 'renderer');
   str(capture.renderer.id,'renderer.id',128);str(capture.renderer.version,'renderer.version',64);
-  record(capture.scene,['name','points'],'scene');
+  record(capture.scene,['name','points',...(capture.scene&&Object.hasOwn(capture.scene,'fingerprint')?['fingerprint']:[])],'scene');
+  if(Object.hasOwn(capture.scene,'fingerprint')&&(typeof capture.scene.fingerprint!=='string'||!/^sha256:[0-9a-f]{64}$/.test(capture.scene.fingerprint))) fail('scene.fingerprint','expected a SHA-256 scene attribute fingerprint');
   str(capture.scene.name,'scene.name',1024);num(capture.scene.points,'scene.points',1,MAX_POINTS,true);
   record(capture.protocol,Object.keys(PROTOCOL),'protocol');
   for (const [key, expected] of Object.entries(PROTOCOL)) {
@@ -69,20 +70,20 @@ export function validateCapture(capture) {
   if(typeof ts !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(ts) || !Number.isFinite(Date.parse(ts)) || new Date(ts).toISOString() !== (ts.length===20?ts.replace('Z','.000Z'):ts)) fail('capturedAt','expected a valid UTC ISO timestamp');
   return capture;
 }
-function validateBudgets(budgets) {
+export function validateBudgets(budgets) {
   record(budgets,Object.keys(DEFAULT_BUDGETS),'budgets');
   for(const key of ['maxFrameP95RegressionPct','maxCpuP95RegressionPct','maxStorageRegressionPct']) num(budgets[key],'budgets.'+key,0,10000);
   num(budgets.maxImageMAE,'budgets.maxImageMAE',0,1);
   if(budgets.maxGpuP95RegressionPct!==null) num(budgets.maxGpuP95RegressionPct,'budgets.maxGpuP95RegressionPct',0,10000);
   return {...budgets};
 }
-function stats(samples) {
+export function stats(samples) {
   if(!samples?.length) return null;
   const sorted=[...samples].sort((a,b)=>a-b);
   const percentile=p=>sorted[Math.max(0,Math.ceil(p*sorted.length)-1)];
   return {p50:percentile(.5),p95:percentile(.95),samples:sorted.length};
 }
-function regressionPct(b,c) {
+export function regressionPct(b,c) {
   if(b===0) return c===0?0:null;
   const pct=(c-b)/b*100;
   return Number.isFinite(pct)?pct:null;
@@ -92,7 +93,7 @@ function timing(b,c) {
   return {baseline,candidate,regressionPct:baseline&&candidate?regressionPct(baseline.p95,candidate.p95):null};
 }
 function scalarMetric(b,c){return {baseline:b,candidate:c,regressionPct:regressionPct(b,c)};}
-function snapshotMAE(b,c,background){
+export function snapshotMAE(b,c,background){
   let sum=0;
   for(let i=0;i<b.length;i+=4){
     const ba=b[i+3]/255,ca=c[i+3]/255;
@@ -138,6 +139,8 @@ export function compareCaptures(baseline,candidate,budgets=DEFAULT_BUDGETS) {
   ];
   if(!sufficient) warnings.push('GPU p95 is only descriptive with fewer than 30 valid samples per capture; a configured GPU gate is unavailable.');
   if(baseline.scene.name!==candidate.scene.name||baseline.scene.points!==candidate.scene.points) warnings.push('Scene labels/counts differ; verify they represent the same intended asset or optimization variant.');
+  if(baseline.scene.fingerprint&&candidate.scene.fingerprint&&baseline.scene.fingerprint!==candidate.scene.fingerprint) warnings.push('Scene attribute fingerprints differ; verify the candidate is the intended optimization variant.');
+  if(!baseline.scene.fingerprint||!candidate.scene.fingerprint) warnings.push('Scene attribute fingerprint not available for one or both captures; labels and counts alone are not proof of equality.');
   if(baseline.settings.rawPoints!==candidate.settings.rawPoints) warnings.push('Visualization modes differ; interpret image MAE accordingly.');
   if(baseline.renderer.id!==candidate.renderer.id||baseline.renderer.version!==candidate.renderer.version) warnings.push('Renderer ID/version differs; check compatibility and reproducibility.');
   const passed=checks.every(c=>!c.required||c.status==='pass');
