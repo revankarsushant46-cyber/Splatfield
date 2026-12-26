@@ -13,6 +13,18 @@ function headerEnd(bytes){
  throw new Error('PLY header missing or exceeds 64 KiB.');
 }
 function scalar(value,name){if(!Number.isFinite(value))throw new Error('Non-finite PLY '+name+'.');return value;}
+const INTEGER_TYPES={getInt8:[-128,127],getUint8:[0,255],getInt16:[-32768,32767],getUint16:[0,65535],getInt32:[-2147483648,2147483647],getUint32:[0,4294967295]};
+const DECIMAL=/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+function asciiScalar(token,property){
+ const [getter]=TYPES[property.type],range=INTEGER_TYPES[getter];
+ if(!(range?/^[+-]?\d+$/:DECIMAL).test(token))throw new Error('Invalid ASCII PLY '+property.name+' scalar.');
+ let value=Number(token);
+ if(range&&(!Number.isInteger(value)||value<range[0]||value>range[1]))throw new Error('ASCII PLY '+property.name+' exceeds its declared integer range.');
+ // The declared float is binary32 regardless of file encoding. Do not let
+ // ASCII bypass binary range/precision semantics.
+ if(getter==='getFloat32')value=Math.fround(value);
+ return scalar(value,property.name);
+}
 export function parsePly(input){
  const bytes=input instanceof Uint8Array?input:new Uint8Array(input);
  if(bytes.byteLength>MAX_PLY_BYTES)throw new Error('PLY file exceeds 32 MiB.');
@@ -21,13 +33,13 @@ export function parsePly(input){
  let format='',count=null,properties=[],element=null,priorNonEmpty=false,vertexSeen=false;
  for(const line of header.slice(1)){
   const [tag,...parts]=line.split(/\s+/);
-  if(tag==='format'){if(parts[1]!=='1.0'||!['ascii','binary_little_endian'].includes(parts[0]))throw new Error('Only ASCII and binary little-endian PLY 1.0 are supported.');format=parts[0];}
+  if(tag==='format'){if(format||parts.length!==2||parts[1]!=='1.0'||!['ascii','binary_little_endian'].includes(parts[0]))throw new Error('Only ASCII and binary little-endian PLY 1.0 are supported.');format=parts[0];}
   if(tag==='element'){
    const n=Number(parts[1]);if(!/^\d+$/.test(parts[1]||'')||!Number.isSafeInteger(n)||n<0)throw new Error('Invalid PLY element count.');
    element=parts[0];if(element==='vertex'){if(vertexSeen||priorNonEmpty)throw new Error('PLY vertex must be the first nonempty element.');vertexSeen=true;count=n;}else if(!vertexSeen&&n>0)priorNonEmpty=true;
   }
   if(tag==='property'&&element==='vertex'){
-   const [type,name]=parts;if(type==='list'||!TYPES[type]||!name)throw new Error('Only scalar numeric vertex properties are supported.');
+   const [type,name]=parts;if(type==='list'||!Object.hasOwn(TYPES,type)||!name||parts.length!==2)throw new Error('Only scalar numeric vertex properties are supported.');
    if(properties.some(p=>p.name===name)||properties.length>=64)throw new Error('Duplicate or oversized PLY vertex schema.');
    properties.push({name,type});
   }
@@ -40,11 +52,13 @@ export function parsePly(input){
  if(trained&&TRAINED_FIELDS.some(k=>!['float','float32','double','float64'].includes(properties[index[k]].type)))throw new Error('Trained 3DGS core attributes must be float or double scalars.');
  const covariance=trained?new Float32Array(count*6):null;
  let maxSigma=0;
- const pos=new Float32Array(count*3),colors=new Uint8Array(count*4),radii=new Float32Array(count);const boundsMin=[Infinity,Infinity,Infinity],boundsMax=[-Infinity,-Infinity,-Infinity];
- const radiusValues=index.radius!==undefined?new Float32Array(count):null;
+ // Preserve source double coordinates until centering and scaling. Casting
+ // before normalization collapses small local geometry at large world offsets.
+ const sourcePositions=new Float64Array(count*3),pos=new Float32Array(count*3),colors=new Uint8Array(count*4),radii=new Float32Array(count);const boundsMin=[Infinity,Infinity,Infinity],boundsMax=[-Infinity,-Infinity,-Infinity];
+ const radiusValues=index.radius!==undefined?new Float64Array(count):null;
  function put(i,vals){
   const coords=['x','y','z'].map(k=>scalar(vals[index[k]],k));
-  for(let k=0;k<3;k++){if(Math.abs(coords[k])>1e12)throw new Error('PLY coordinate exceeds supported range.');pos[i*3+k]=coords[k];boundsMin[k]=Math.min(boundsMin[k],pos[i*3+k]);boundsMax[k]=Math.max(boundsMax[k],pos[i*3+k]);}
+  for(let k=0;k<3;k++){if(Math.abs(coords[k])>1e12)throw new Error('PLY coordinate exceeds supported range.');sourcePositions[i*3+k]=coords[k];boundsMin[k]=Math.min(boundsMin[k],coords[k]);boundsMax[k]=Math.max(boundsMax[k],coords[k]);}
   if(trained){
    // Standard uncompressed 3DGS PLY stores log standard deviations, raw
    // wxyz quaternion, opacity logit and degree-zero spherical harmonics.
@@ -64,22 +78,24 @@ export function parsePly(input){
  }
  if(format==='ascii'){
   const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(offset)),lines=text.split(/\r?\n/);let row=0;
-  for(let i=0;i<lines.length&&row<count;i++){if(!lines[i].trim())continue;const vals=lines[i].trim().split(/\s+/).map(Number);if(vals.length!==properties.length||vals.some(v=>!Number.isFinite(v)))throw new Error('Invalid ASCII PLY vertex row.');put(row++,vals);}
+  for(let i=0;i<lines.length&&row<count;i++){if(!lines[i].trim())continue;const tokens=lines[i].trim().split(/\s+/);if(tokens.length!==properties.length)throw new Error('Invalid ASCII PLY vertex row.');put(row++,tokens.map((token,j)=>asciiScalar(token,properties[j])));}
   if(row!==count)throw new Error('PLY is truncated.');
  }else {
   const stride=properties.reduce((n,p)=>n+TYPES[p.type][1],0);
   if(offset+stride*count>bytes.length)throw new Error('Binary PLY is truncated.');
   const data=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);let cursor=offset;
-  for(let i=0;i<count;i++){const vals=[];for(const p of properties){const [getter,size]=TYPES[p.type];vals.push(data[getter](cursor,true));cursor+=size;}put(i,vals);}
+  for(let i=0;i<count;i++){const vals=[];for(const p of properties){const [getter,size]=TYPES[p.type];vals.push(scalar(data[getter](cursor,true),p.name));cursor+=size;}put(i,vals);}
  }
- const center=boundsMin.map((v,i)=>(v+boundsMax[i])/2),spread=Math.max(...boundsMax.map((v,i)=>v-boundsMin[i]));
+ const spans=boundsMax.map((v,i)=>v-boundsMin[i]),spread=Math.max(...spans);
  // Preserve scale ratios and normalize covariance by the square of the
  // same transform used for positions. Degenerate trained scenes use
  // their Gaussian size to choose a sane camera framing.
  const extent=spread>1e-9?spread:(trained?6*maxSigma:1e-9),scale=6/extent;
  const defaultRadius=clamp(9/Math.sqrt(count),.014,.14);
  for(let i=0;i<count;i++){
-  for(let k=0;k<3;k++)pos[i*3+k]=(pos[i*3+k]-center[k])*scale;
+  for(let k=0;k<3;k++)// Subtract the minimum before the half-span so a large absolute midpoint
+  // cannot round to either endpoint of a very small local extent.
+  pos[i*3+k]=((sourcePositions[i*3+k]-boundsMin[k])-spans[k]/2)*scale;
   if(trained){
    const sigma=radii[i]*scale;
    if(!Number.isFinite(sigma)||sigma>64)throw new Error('3DGS normalized scales exceed supported scene range.');

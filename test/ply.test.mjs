@@ -42,3 +42,39 @@ test('included original 62-property fixture contains six finite oriented Gaussia
  const s=parsePly(readFileSync(new URL('../examples/oriented-gaussians.ply',import.meta.url)));
  assert.equal(s.count,6);assert(s.trained&&s.hasHigherSH);assert(s.covariance.every(Number.isFinite));assert(s.covariance[0]>30*s.covariance[3]);assert(s.covariance[7]>.1);
 });
+
+test('double coordinates retain local spacing even at large source offsets',()=>{
+ const coords=[[1e10,0,0],[1e10+1,0,0]];
+ const h=format=>`ply\nformat ${format} 1.0\nelement vertex 2\nproperty double x\nproperty double y\nproperty double z\nend_header\n`;
+ const ascii=points=>parsePly(enc(h('ascii')+points.map(p=>p.join(' ')).join('\n')+'\n'));
+ const binary=points=>{
+  const head=enc(h('binary_little_endian')),bytes=new Uint8Array(head.length+48),view=new DataView(bytes.buffer);
+  bytes.set(head);let at=head.length;for(const point of points)for(const v of point){view.setFloat64(at,v,true);at+=8;}
+  return parsePly(bytes);
+ };
+ assert.deepEqual([...ascii(coords).positions],[-3,0,0,3,0,0]);
+ assert.deepEqual([...binary(coords).positions],[-3,0,0,3,0,0]);
+ const adjacent=[[1e12-2**-13,0,0],[1e12,0,0]];
+ // At this offset 2^-13 is one binary64 ULP. Forming the midpoint in
+ // absolute coordinates would round it away; center in local offsets.
+ assert.deepEqual([...ascii(adjacent).positions],[-3,0,0,3,0,0]);
+ assert.deepEqual([...binary(adjacent).positions],[-3,0,0,3,0,0]);
+});
+test('ASCII respects declared scalar ranges and matches binary float precision',()=>{
+ const ones=(type,token)=>parsePly(enc(header(1,`property ${type} ignored\n`)+`0 0 0 ${token}\n`));
+ for(const [type,token] of [['uchar','256'],['uchar','-1'],['int8','-129'],['short','32768'],['uint16','65536'],['int','2147483648'],['uint32','4294967296'],['int','1.5'],['int','1e1'],['uint','0x10'],['float','0x10'],['float','1e39'],['double','1e309'],['constructor','0']]) {
+  assert.throws(()=>ones(type,token),`${type} ${token}`);
+ }
+ for(const [type,token] of [['char','-128'],['uchar','255'],['short','-32768'],['uint16','65535'],['int','-2147483648'],['uint32','4294967295'],['float','+1.25e-3'],['double','.5']]) assert.doesNotThrow(()=>ones(type,token));
+ const values=[[0,0,0],[1.00000001,0,0],[2,0,0]];
+ const a=parsePly(enc(header(3)+values.map(p=>p.join(' ')).join('\n')));
+ const h=enc(header(3,'','binary_little_endian')),bytes=new Uint8Array(h.length+36),view=new DataView(bytes.buffer);bytes.set(h);let at=h.length;
+ for(const p of values)for(const v of p){view.setFloat32(at,v,true);at+=4;}
+ assert.deepEqual([...a.positions],[...parsePly(bytes).positions]);
+});
+test('nonfinite ignored binary attributes match ASCII validation and duplicate formats fail',()=>{
+ const h=enc(header(1,'property float ignored\n','binary_little_endian')),bytes=new Uint8Array(h.length+16),view=new DataView(bytes.buffer);bytes.set(h);view.setFloat32(h.length+12,NaN,true);
+ assert.throws(()=>parsePly(bytes),/Non-finite PLY ignored/);
+ assert.throws(()=>parsePly(enc(header(1,'property float ignored\n')+'0 0 0 NaN\n')));
+ assert.throws(()=>parsePly(enc(header(1).replace('element vertex','format ascii 1.0\nelement vertex')+'0 0 0\n')));
+});
