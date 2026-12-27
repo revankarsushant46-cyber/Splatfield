@@ -667,3 +667,12 @@ html,.outliner,.editor-workspace .inspector,.regression-dialog{scrollbar-color:#
 @media(max-width:560px){.topbar{background:#151515;-webkit-backdrop-filter:none;backdrop-filter:none}.outliner,.editor-workspace .inspector{background:#101010;-webkit-backdrop-filter:none;backdrop-filter:none}}
 @media(prefers-reduced-transparency:reduce){.topbar,.outliner,.editor-workspace .inspector{background:#111;-webkit-backdrop-filter:none;backdrop-filter:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+
+/* Distinct display voice; dense labels retain the familiar legible body face. */
+@font-face{font-family:Oxanium;src:url("./oxanium.ttf") format("truetype");font-style:normal;font-weight:200 800;font-display:swap}
+.wordmark,.editor-workspace .stage-heading h1,.regression-head h2,.perf-main strong,.editor-counts dd,.edit-quality-summary strong{font-family:Oxanium,"Space Grotesk","Segoe UI",sans-serif;letter-spacing:-.025em}
+.wordmark{font-size:26px;letter-spacing:-.035em;font-weight:700}
+.editor-workspace .stage-heading h1{font-weight:600}
+.regression-head h2{font-weight:650}
+@media(max-width:1280px){.wordmark{font-size:25px}}
+@media(max-width:560px){.wordmark{font-size:22px}}

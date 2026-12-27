@@ -129,6 +129,9 @@ try{
  await evaluate("document.fonts.ready.then(()=>true)");
  assert.equal(await evaluate("Array.from(document.fonts).some(f=>f.family.includes('Space Grotesk')&&f.status==='loaded')"),true,'bundled Space Grotesk loaded');
  assert.match(await evaluate("getComputedStyle(document.documentElement).fontFamily"),/Space Grotesk/);
+ assert.equal(await evaluate("Array.from(document.fonts).some(f=>f.family.includes('Oxanium')&&f.status==='loaded')"),true,'bundled Oxanium loaded');
+ assert.match(await evaluate("getComputedStyle(document.querySelector('.wordmark')).fontFamily"),/Oxanium/);
+ assert.match(await evaluate("getComputedStyle("+d('scene-title')+").fontFamily"),/Oxanium/);
  assert.equal(await evaluate("getComputedStyle("+d('scene-canvas')+").filter"),'none');
  assert.equal(await evaluate("getComputedStyle("+d('scene-canvas')+").opacity"),'1');
  assert.equal(await evaluate("getComputedStyle("+d('viewport')+").backgroundColor"),'rgb(213, 202, 187)');

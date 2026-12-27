@@ -7,7 +7,7 @@ import {resolve} from 'node:path';
 
 // No directory traversal, upload route, remote fetch, or per-user server state.
 // Assets are loaded exactly once, so a missing packaged file aborts readiness.
-const paths=['index.html','app.css','app.mjs','scene.mjs','renderer.mjs','regression-capture.mjs','regression-ui.mjs','regression-compare.mjs','regression-suite.mjs','editor.mjs','editor-export.mjs','editor-ui.mjs','edit-quality.mjs','editor-project.mjs','math.mjs','ply.mjs','atrium-reference.png','space-grotesk.ttf','space-grotesk-OFL.txt'];
+const paths=['index.html','app.css','app.mjs','scene.mjs','renderer.mjs','regression-capture.mjs','regression-ui.mjs','regression-compare.mjs','regression-suite.mjs','editor.mjs','editor-export.mjs','editor-ui.mjs','edit-quality.mjs','editor-project.mjs','math.mjs','ply.mjs','atrium-reference.png','space-grotesk.ttf','space-grotesk-OFL.txt','oxanium.ttf','oxanium-OFL.txt'];
 const mime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',mjs:'text/javascript; charset=utf-8',png:'image/png',ttf:'font/ttf',txt:'text/plain; charset=utf-8'};
 const csp="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const health=Buffer.from('{"status":"ok"}\n');
