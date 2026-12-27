@@ -1,4 +1,4 @@
-import {perspective,cameraFov,cameraPose,depthOrder,densityIndices,clamp} from './math.mjs';
+import {perspective,cameraFov,cameraPose,DepthOrderWorkspace,densityIndices,clamp} from './math.mjs';
 
 // One instanced quad per submitted Gaussian. Only the sorted uint index
 // stream changes on camera rotation. Static data lives in two textures.
@@ -198,7 +198,7 @@ export class SplatRenderer {
   this.canvas=canvas;this.gl=gl;this.program=link(gl);this.vao=gl.createVertexArray();this.textures=[];
   this.uniforms=uniformsFor(gl,this.program);
   this.maxTextureSize=gl.getParameter(gl.MAX_TEXTURE_SIZE);this.scene=null;this.active=new Uint32Array();this.lastForward=null;this.density=.39;this.bytes=0;this.attributeBytes=0;this.indexBytes=0;
-  this.indexBuffer=gl.createBuffer();
+  this.indexBuffer=gl.createBuffer();this.orderWorkspace=null;
   this.ids=null;this.selection=null;this.selectionDirty=true;this.selectionCount=0;this.pickResources=null;this.selectionResources=null;
   if(!this.vao||!this.indexBuffer)throw new Error('GPU buffer allocation failed.');
   gl.bindVertexArray(this.vao);
@@ -232,7 +232,8 @@ export class SplatRenderer {
  _ensureOrder(forward){
   const gl=this.gl;
   if(!this.lastForward||forward.some((v,i)=>Math.abs(v-this.lastForward[i])>.0008)){
-   const order=depthOrder(this.scene.positions,this.active,forward);
+   if(this.orderWorkspace?.count!==this.active.length)this.orderWorkspace=new DepthOrderWorkspace(this.active.length);
+   const order=this.orderWorkspace.sort(this.scene.positions,this.active,forward);
    gl.bindBuffer(gl.ARRAY_BUFFER,this.indexBuffer);gl.bufferData(gl.ARRAY_BUFFER,order,gl.DYNAMIC_DRAW);
    this.indexBytes=order.byteLength;this.lastForward=[...forward];
   }
@@ -346,6 +347,7 @@ export class SplatRenderer {
   return {width,height,drawn:this.active.length,total:this.scene.count,estimateBytes:this.bytes};
  }
  dispose(){
+  this.orderWorkspace=null;
   const gl=this.gl;for(const t of this.textures)gl.deleteTexture(t);gl.deleteBuffer(this.indexBuffer);gl.deleteVertexArray(this.vao);gl.deleteProgram(this.program);
   if(this.pickResources){const r=this.pickResources;gl.deleteFramebuffer(r.framebuffer);gl.deleteTexture(r.texture);gl.deleteProgram(r.program);this.pickResources=null;}
   if(this.selectionResources){const r=this.selectionResources;gl.deleteBuffer(r.buffer);gl.deleteVertexArray(r.vao);gl.deleteProgram(r.program);this.selectionResources=null;}
