@@ -135,6 +135,10 @@ try{
  assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"),true,'desktop glass layout fits');
  const snap=async name=>{if(process.env.SPLATFIELD_SCREENSHOTS_DIR){const shot=await cdp.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});await writeFile(join(process.env.SPLATFIELD_SCREENSHOTS_DIR,name+'.png'),Buffer.from(shot.data,'base64'));}};
  await snap('studio-desktop');
+ await cdp.send('Emulation.setDeviceMetricsOverride',{width:1600,height:900,deviceScaleFactor:1,mobile:false});
+ await waitFor(()=>evaluate("innerWidth===1600 && document.documentElement.scrollWidth<=innerWidth && "+d('scene-canvas')+".getBoundingClientRect().width>850"),'large studio viewport');
+ await snap('studio-wide');await cdp.send('Emulation.clearDeviceMetricsOverride');
+ await waitFor(()=>evaluate("innerWidth>=1000 && innerWidth<1600 && document.documentElement.scrollWidth<=innerWidth"),'desktop width restored');
  await click('editor-render-tab');await snap('studio-render');await click('editor-edit-tab');
  await click('open-regression');await snap('studio-regression');await click('regression-close');
  await cdp.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});

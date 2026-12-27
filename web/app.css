@@ -548,3 +548,31 @@ summary,input,button{caret-color:var(--accent)}
 @media(max-width:560px){.topbar{margin:8px 8px 0;padding:10px;border-radius:13px}.brand svg{width:36px;height:36px}.wordmark{font-size:22px}.wordmark small{font-size:9px}.head-actions{width:100%;gap:5px}.head-actions .button{padding-inline:8px;min-height:38px;font-size:12px}.editor-workspace{grid-template-columns:1fr;grid-template-rows:auto auto auto auto;padding:8px;gap:8px}.editor-workspace .stage{min-height:0}.editor-workspace .viewport{min-height:350px;margin:0 7px}.editor-workspace .stage-heading{padding:12px 12px}.editor-workspace .stage-heading h1{font-size:22px}.viewport-tools{margin:0 7px 8px;gap:2px}.tool-button{min-height:40px;padding-inline:7px;font-size:12px}.tool-button kbd{display:none}.editor-counts{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}.editor-counts div{padding:7px 5px}.editor-counts dd{font-size:15px}.outliner,.editor-workspace .inspector{background:#2b344ce8;-webkit-backdrop-filter:none;backdrop-filter:none}.editor-inspector .panel{padding:15px 14px}.stage-footer{padding:9px}.notice{top:76px}.regression-dialog{border-radius:14px}}
 @media(prefers-reduced-transparency:reduce){.topbar,.outliner,.editor-workspace .inspector{background:var(--glass-solid);-webkit-backdrop-filter:none;backdrop-filter:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+
+/* Final visual checkpoint refinements: more visible atmospheric refraction,
+   compact scrollbars and symbol contrast across inactive modes. */
+body{display:flow-root;scrollbar-width:thin}
+html,.outliner,.editor-workspace .inspector,.regression-dialog{scrollbar-width:thin;scrollbar-color:#b1c4f265 transparent}
+.outliner,.editor-workspace .inspector,.topbar{box-shadow:inset 0 1px 0 #f5f6ff18,0 8px 28px #080b2348}
+.head-actions svg.tab-symbol{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.inspector-switch button:not([aria-pressed=true]){color:var(--ink)}
+.inspector-switch button:not([aria-pressed=true]) svg{stroke:currentColor}
+.selection-actions .button{flex:1 1 auto}
+.selection-actions .text-button{flex:none}
+@media(min-width:901px) and (max-width:1280px){.selection-actions{flex-wrap:nowrap;gap:3px}.selection-actions .button{font-size:11px;padding-inline:5px}.selection-actions .text-button{font-size:11px;padding-inline:2px}}
+@supports ((backdrop-filter:blur(12px)) or (-webkit-backdrop-filter:blur(12px))){
+ @media(min-width:561px){
+  .outliner{background:linear-gradient(153deg,#3c5377b0 0%,#27364ec4 65%,#3a3651b9 100%)}
+  .editor-workspace .inspector{background:linear-gradient(155deg,#59485fb8 0%,#2b3c56c7 52%,#393149bb 100%)}
+ }
+}
+
+:root{--muted:#dbe4f9;--quiet:#cad5ec}
+.outliner,.editor-workspace .inspector,.topbar{border-color:#e8ecff45;box-shadow:inset 0 1px 0 #f5f6ff26,0 8px 28px #080b2348}
+.scene-entry,.project-save-status,.editor-counts dt,.rail-copy,.edit-help{color:var(--muted)}
+.editor-workspace .stage-heading p,.editor-tool-status,.transform-heading span,.control-caption,.slider-labels{color:var(--muted)}
+.editor-workspace .stage-heading .mode-chip{color:#e2eaff}
+.regression-head{background:linear-gradient(105deg,#3c5071,#3d435e 55%,#59485f);border-bottom-color:#e0eaff35}
+.regression-dialog{border-color:#e0e6ff52}
+
+@media(prefers-reduced-transparency:reduce){.topbar,.outliner,.editor-workspace .inspector{background:var(--glass-solid);-webkit-backdrop-filter:none;backdrop-filter:none}}
