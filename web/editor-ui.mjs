@@ -84,6 +84,7 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
   $('editor-select-all').disabled=!ready||s.selected===s.visible;
   $('editor-clear-selection').disabled=!selected;
   $('editor-frame-selection').disabled=!selected;$('editor-frame-all').disabled=!ready;
+  $('voxel-size').disabled=!ready;$('editor-preview-voxel').disabled=!ready;
   $('editor-transform').disabled=!selected;
   $('editor-appearance').disabled=!selected;
   $('editor-hide').disabled=!selected||s.selected>=s.visible;
@@ -152,6 +153,16 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
  $('editor-edit-tab').addEventListener('click',()=>setPanel(true));$('editor-render-tab').addEventListener('click',()=>setPanel(false));
  $('editor-select-all').addEventListener('click',()=>editor&&select(editor.snapshot().ids));
  $('editor-clear-selection').addEventListener('click',()=>select(new Uint32Array()));
+ $('editor-preview-voxel').addEventListener('click',()=>{
+  if(!enabled||!editor)return;
+  try{
+   const input=$('voxel-size');
+   if(!input.checkValidity()||input.value.trim()==='')throw new Error('Enter a valid voxel size.');
+   const ids=editor.voxelCandidates(input.valueAsNumber);
+   editor.select(ids);refresh();
+   notice(ids.length?number(ids.length)+' thinning candidates selected; '+number(editor.stats().visible-ids.length)+' would remain. Hide to preview reduction, then undo if needed.':'No redundant centers in this voxel grid.');
+  }catch(error){notice(error.message||'Voxel preview failed.',true);}
+ });
  $('editor-frame-selection').addEventListener('click',()=>frameView(true));
  $('editor-frame-all').addEventListener('click',()=>frameView(false));
  $('editor-export').addEventListener('click',exportScene);

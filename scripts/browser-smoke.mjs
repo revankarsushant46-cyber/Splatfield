@@ -378,6 +378,28 @@ try{
  await click('editor-undo');await click('reset-camera');
  assert.equal(await stateText('editor-visible'),'4');
  console.log('Frame smoke: view-only selection fit, geometry translated 300 units outside source view, visible-scene fit and actual GPU click picking.');
+
+ // Actual voxel reduction preview changes selection only, then existing
+ // reversible Hide commits selected candidates. Translate all visible
+ // fixture points into the same positive cell to force a real reduction.
+ await click('editor-select-all');
+ for(const axis of ['x','y','z'])await evaluate(d('edit-translate-'+axis)+".value='20'");
+ await click('edit-translate');
+ const viewRows=saved.editor.snapshot().scene,viewIDs=saved.editor.snapshot().ids,keep=new Map();
+ for(let i=0;i<viewRows.count;i++){
+  const key=[0,1,2].map(k=>Math.floor(Math.fround(viewRows.positions[i*3+k]+20)/1000000)).join(','),prior=keep.get(key);
+  if(prior===undefined||viewRows.colors[i*4+3]>viewRows.colors[prior*4+3])keep.set(key,i);
+ }
+ const desired=viewRows.count-keep.size;assert.equal(desired,3);
+ await evaluate("document.querySelector('.voxel-selection').open=true;"+d('voxel-size')+".value='1000000'");
+ await click('editor-preview-voxel');
+ assert.equal(await stateText('editor-selected'),String(desired));
+ assert.equal(await stateText('editor-visible'),'4');
+ await click('editor-hide');assert.equal(await stateText('editor-visible'),String(4-desired));
+ await click('editor-undo');assert.equal(await stateText('editor-visible'),'4');assert.equal(await stateText('editor-selected'),String(desired));
+ await click('editor-undo');assert.equal(await stateText('editor-visible'),'4');
+ await evaluate("document.querySelector('.voxel-selection').open=false");
+ console.log('Voxel smoke: selection preview matches independent occupancy oracle and leaves geometry unchanged; three candidates hidden and restored.');
  await click('editor-render-tab');
  assert.equal(await evaluate(d('render-inspector')+'.hidden'),false);
  assert.equal(await evaluate(d('edit-inspector')+'.hidden'),true);

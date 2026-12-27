@@ -132,6 +132,26 @@ export class SceneEditor {
   if(next.size===this.#selection.size&&[...next].every(id=>this.#selection.has(id)))return false;
   this.#selection=next;return true;
  }
+ // Preview a uniform spatial grid, never change selection or geometry.
+ // One visible stable source ID per occupied cell survives: highest stored
+ // opacity byte, then lowest stable ID. Signed floor is world-origin anchored.
+ // Sorting compact indices gives deterministic O(N log N) time and O(N)
+ // typed storage without retaining a string-key map for every occupied cell.
+ voxelCandidates(cellSize){
+  if(!Number.isFinite(cellSize)||cellSize<.0001||cellSize>1000000)throw new Error('Voxel size must be between 0.0001 and 1000000 scene units.');
+  const n=this.#counts[VISIBLE],ids=new Uint32Array(n),order=new Uint32Array(n),keys=new Float64Array(n*3),candidates=new Uint32Array(n),b=this.#buffers;
+  let at=0;
+  for(let id=0;id<this.#count;id++)if(b.status[id]===VISIBLE){
+   ids[at]=id;order[at]=at;
+   for(let k=0;k<3;k++)keys[at*3+k]=Math.floor(b.positions[id*3+k]/cellSize);
+   at++;
+  }
+  const compare=(a,b)=>keys[a*3]-keys[b*3]||keys[a*3+1]-keys[b*3+1]||keys[a*3+2]-keys[b*3+2];
+  order.sort((a,j)=>compare(a,j)||b.colors[ids[j]*4+3]-b.colors[ids[a]*4+3]||ids[a]-ids[j]);
+  let removed=0;
+  for(let i=1;i<n;i++)if(compare(order[i-1],order[i])===0)candidates[removed++]=ids[order[i]];
+  return candidates.subarray(0,removed).sort();
+ }
  selectionPivot(){
   const ids=this.selection();if(!ids.length)return null;
   const center=[0,0,0],p=this.#buffers.positions;
