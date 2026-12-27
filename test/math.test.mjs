@@ -34,3 +34,39 @@ test('screen covariance projects Jacobian correctly at different depths and came
  assert.equal(projectGaussianCovariance([1,0,0,1,0,1],[0,0,2],view,100,100),null);
 });
 import {lookAt as lookAtForTest} from '../web/math.mjs';
+
+import {cameraFov,cameraPlaneUnits,frameScene} from '../web/math.mjs';
+test('camera-plane pixel conversion follows adaptive FOV in both viewport orientations',()=>{
+ const camera=defaultCamera(),height=640,dx=100;
+ for(const aspect of [.55,1,1.6,2.2]){
+  const u=cameraPlaneUnits(camera,height,aspect),pose=cameraPose(camera),p=pose.right.map((v,i)=>camera.target[i]+v*u*dx),projection=perspective(cameraFov(aspect),aspect);
+  const q=transformPoint(projection,transformPoint(pose.view,p));
+  assert(Math.abs(q[0]/q[3]*height*aspect/2-dx)<.001);
+ }
+ assert(cameraPlaneUnits(camera,height,.55)>cameraPlaneUnits(camera,height,2.2));
+});
+test('frame selected splats far from the original scene while preserving orientation and zoom limits',()=>{
+ const scene={count:3,positions:new Float32Array([300,-18,7,301,-16,6,-400,17,6]),radii:new Float32Array([.2,.3,1])},camera=defaultCamera();
+ for(const aspect of [.45,.8,1.5,2.4]){
+  const fitted=frameScene(camera,scene,{indices:Uint32Array.of(0,1),aspect,footprint:2});
+  assert.deepEqual(fitted.target,[300.5,-17,6.5]);assert.equal(fitted.theta,camera.theta);assert.equal(fitted.elevation,camera.elevation);
+  const pose=cameraPose(fitted),projection=perspective(cameraFov(aspect),aspect);
+  for(let i=0;i<2;i++){
+   const center=[...scene.positions.subarray(i*3,i*3+3)],r=scene.radii[i]*2;
+   for(const sx of [-1,1])for(const sy of [-1,1])for(const sz of [-1,1]){
+    const p=center.map((v,k)=>v+r*(sx*pose.right[k]+sy*pose.up[k]+sz*pose.forward[k])),q=transformPoint(projection,transformPoint(pose.view,p));
+    assert(q[3]>.04&&q[3]<160);assert(Math.abs(q[0]/q[3])<.821);assert(Math.abs(q[1]/q[3])<.821);
+   }
+  }
+ }
+ assert.throws(()=>frameScene(camera,scene,{aspect:1.5}),/too large/);
+ assert.deepEqual(camera,defaultCamera());
+ assert.throws(()=>frameScene(camera,scene,{indices:[]}),/No valid/);
+ assert.throws(()=>frameScene(camera,scene,{indices:[3]}),/Invalid frame selection/);
+});
+test('oriented footprint expands framing using covariance, raw mode frames centers only',()=>{
+ const c=defaultCamera(),scene={count:1,positions:Float32Array.of(9,8,7),radii:Float32Array.of(.01),covariance:Float32Array.of(4,0,0,1,0,.1)};
+ const fit=frameScene(c,scene,{aspect:1.5,footprint:1}),point=frameScene(c,scene,{aspect:1.5,rawPoints:true});
+ assert(fit.distance>10);assert.equal(point.distance,1.2);assert.deepEqual(fit.target,point.target);
+ assert.throws(()=>frameScene(c,scene,{aspect:.5,footprint:50}),/too large/);
+});

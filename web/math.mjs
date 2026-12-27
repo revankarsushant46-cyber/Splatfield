@@ -23,8 +23,14 @@ export function cameraPose(camera){
 export function defaultCamera(){return {target:[0,.85,.25],theta:.67,elevation:.43,distance:18.3};}
 export function orbit(camera,dx,dy){return {...camera,theta:(camera.theta-dx*.006)%(Math.PI*2),elevation:clamp(camera.elevation+dy*.006,-.16,1.34)};}
 export function zoom(camera,delta){return {...camera,distance:clamp(camera.distance*Math.exp(delta*.0013),1.2,55)};}
-export function pan(camera,dx,dy,height=600){
- const p=cameraPose(camera),s=camera.distance*2*Math.tan(Math.PI/8)/Math.max(height,1);
+// Shared adaptive field of view for the renderer and interaction.
+export function cameraFov(aspect){
+ if(!Number.isFinite(aspect)||aspect<=0)throw new Error('Invalid viewport aspect ratio.');
+ return Math.min(1.7,2*Math.atan(Math.tan(Math.PI/8)*Math.max(1,1.46/aspect)));
+}
+export function cameraPlaneUnits(camera,height,aspect){return camera.distance*2*Math.tan(cameraFov(aspect)/2)/Math.max(height,1);}
+export function pan(camera,dx,dy,height=600,aspect=1.5){
+ const p=cameraPose(camera),s=cameraPlaneUnits(camera,height,aspect);
  return {...camera,target:add(camera.target,add(mul(p.right,-dx*s),mul(p.up,dy*s)))};
 }
 export function transformPoint(matrix,v,w=1){return [0,1,2,3].map(i=>matrix[i]*v[0]+matrix[i+4]*v[1]+matrix[i+8]*v[2]+matrix[i+12]*w);}
@@ -73,4 +79,42 @@ export function projectGaussianCovariance(covariance,position,view,focalX,focalY
  const minor=Math.max(minVariance,(vx*vy-vxy*vxy)/major);
  const angle=.5*Math.atan2(2*vxy,vx-vy);
  return {covariance:[vx,vxy,vy],eigenvalues:[major,minor],angle};
+}
+
+// Conservative three-sigma spatial envelope fit, separate from benchmark
+// framing. Compact positions exclude hidden/deleted stable rows.
+export function frameScene(camera,scene,{indices=null,aspect=1.5,footprint=1,rawPoints=false}={}){
+ const n=indices?.length??scene?.count;
+ if(!Number.isInteger(n)||n<1||!Number.isFinite(footprint)||footprint<=0||!scene||scene.positions.length!==scene.count*3||scene.radii.length!==scene.count)throw new Error('No valid splats to frame.');
+ const fov=cameraFov(aspect),ty=Math.tan(fov/2)*.82,tx=ty*aspect;
+ const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
+ for(let j=0;j<n;j++){
+  const i=indices?indices[j]:j;
+  if(!Number.isInteger(i)||i<0||i>=scene.count)throw new Error('Invalid frame selection.');
+  for(let k=0;k<3;k++){
+   const p=scene.positions[i*3+k];
+   if(!Number.isFinite(p))throw new Error('Invalid frame geometry.');
+   lo[k]=Math.min(lo[k],p);hi[k]=Math.max(hi[k],p);
+  }
+ }
+ const target=lo.map((v,k)=>v+(hi[k]-v)/2),pose=cameraPose({...camera,target:[0,0,0],distance:1});
+ let required=1.2,maximum=55;
+ for(let j=0;j<n;j++){
+  const i=indices?indices[j]:j,p=[0,1,2].map(k=>scene.positions[i*3+k]-target[k]);
+  // Gershgorin bound on largest covariance eigenvalue; raw points use
+  // centers. The isotropic renderer uses radius / 3 for sigma.
+  let r=0;
+  if(!rawPoints){
+   if(scene.covariance){
+    const [a,b,c,d,e,f]=scene.covariance.subarray(i*6,i*6+6);
+    r=3*Math.sqrt(Math.max(0,a+Math.abs(b)+Math.abs(c),d+Math.abs(b)+Math.abs(e),f+Math.abs(c)+Math.abs(e)))*footprint;
+   }else r=scene.radii[i]*footprint;
+  }
+  if(!Number.isFinite(r)||r<0)throw new Error('Invalid frame extent.');
+  const x=dot(p,pose.right),y=dot(p,pose.up),z=dot(p,pose.forward);
+  required=Math.max(required,(Math.abs(x)+r)/tx-z+r,(Math.abs(y)+r)/ty-z+r,.08-z+r);
+  maximum=Math.min(maximum,159-z-r);
+ }
+ if(!Number.isFinite(required)||required>maximum)throw new Error('Geometry is too large to frame within the current camera range.');
+ return {...camera,target,distance:required};
 }

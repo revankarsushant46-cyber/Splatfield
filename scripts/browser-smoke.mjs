@@ -15,7 +15,7 @@ import {compareEditQuality} from '../web/edit-quality.mjs';
 import {importEditorProject} from '../web/editor-project.mjs';
 import {sceneFingerprint} from '../web/regression-capture.mjs';
 import {parsePly} from '../web/ply.mjs';
-import {defaultCamera,cameraPose,perspective,transformPoint} from '../web/math.mjs';
+import {defaultCamera,cameraPose,perspective,transformPoint,frameScene,cameraFov} from '../web/math.mjs';
 
 async function waitFor(fn,label,ms=45000){
  const end=Date.now()+ms;
@@ -350,6 +350,34 @@ try{
  await click('regression-close');
  console.log('Native project smoke: download, exact local source/working state, hidden/deleted/selection, corruption rejection, dirty replacement cancellation/confirmation, empty restored history and preserved edit-quality lineage.');
 
+
+ // Re-find translated geometry beyond the original camera's clip volume.
+ // Framing is a view operation, never a new edit or a benchmark camera.
+ await click('editor-frame-selection');
+ assert.match(await stateText('notice'),/Selection framed/);
+ assert.equal(await evaluate(d('editor-dirty')+'.hidden'),true,'camera fit does not dirty the document');
+ await evaluate(d('edit-translate-x')+".value='300'");
+ await click('edit-translate');
+ await click('reset-camera');
+ await click('editor-frame-all');
+ assert.match(await stateText('notice'),/Visible scene framed/);
+ const moved=saved.editor.snapshot().scene,shifted={...moved,positions:new Float32Array(moved.positions)};
+ for(let i=0;i<moved.count;i++)shifted.positions[3*i]=Math.fround(shifted.positions[3*i]+300);
+ const canvasRect=await evaluate("(()=>{let c="+d('scene-canvas')+",r=c.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,cw:c.width,ch:c.height}})()");
+ const ar=canvasRect.cw/canvasRect.ch,movedView=frameScene(camera,shifted,{aspect:ar,footprint:1.15}),mv=cameraPose(movedView).view,mp=perspective(cameraFov(ar),ar);
+ await click('editor-clear-selection');
+ await evaluate("document.querySelector('.tool-button[data-tool=select]').click()");
+ for(let i=0;i<shifted.count;i++){
+  if(shifted.colors[4*i+3]<20)continue;
+  const q=transformPoint(mp,transformPoint(mv,shifted.positions.subarray(3*i,3*i+3))),x=canvasRect.x+(q[0]/q[3]+1)*canvasRect.w*.5,y=canvasRect.y+(1-q[1]/q[3])*canvasRect.h*.5;
+  await cdp.send('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',buttons:1,clickCount:1});
+  await cdp.send('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',buttons:0,clickCount:1});
+  if(await stateText('editor-selected')==='1')break;
+ }
+ assert.equal(await stateText('editor-selected'),'1','actual GPU pick after framing translated geometry');
+ await click('editor-undo');await click('reset-camera');
+ assert.equal(await stateText('editor-visible'),'4');
+ console.log('Frame smoke: view-only selection fit, geometry translated 300 units outside source view, visible-scene fit and actual GPU click picking.');
  await click('editor-render-tab');
  assert.equal(await evaluate(d('render-inspector')+'.hidden'),false);
  assert.equal(await evaluate(d('edit-inspector')+'.hidden'),true);

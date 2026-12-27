@@ -1,6 +1,6 @@
 import {exportEditorPly} from './editor-export.mjs';
 import {exportEditorProject} from './editor-project.mjs';
-import {cameraPose} from './math.mjs';
+import {cameraPose,cameraPlaneUnits} from './math.mjs';
 
 const $=id=>document.getElementById(id);
 const number=n=>Number.isFinite(n)?n.toLocaleString('en-US'):'—';
@@ -18,7 +18,7 @@ function vector(type){
   return input.valueAsNumber;
  });
 }
-export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,applyScene,notice}){
+export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,applyScene,frameView,getAspect,notice}){
  let editor=null,enabled=false,tool='orbit',gesture=null,savedRevision=0,savedSelection=new Uint32Array(),undoLabels=[],redoLabels=[],sourceName='Scene',sourceSynthetic=false,saveState='new',historyBase='Scene loaded',pendingSave=null;
  const tools=[...document.querySelectorAll('.tool-button[data-tool]')];
  function sameSelection(a,b){return a.length===b.length&&a.every((id,i)=>id===b[i]);}
@@ -83,6 +83,7 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
   $('open-regression').disabled=!!pendingSave;
   $('editor-select-all').disabled=!ready||s.selected===s.visible;
   $('editor-clear-selection').disabled=!selected;
+  $('editor-frame-selection').disabled=!selected;$('editor-frame-all').disabled=!ready;
   $('editor-transform').disabled=!selected;
   $('editor-appearance').disabled=!selected;
   $('editor-hide').disabled=!selected||s.selected>=s.visible;
@@ -151,6 +152,8 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
  $('editor-edit-tab').addEventListener('click',()=>setPanel(true));$('editor-render-tab').addEventListener('click',()=>setPanel(false));
  $('editor-select-all').addEventListener('click',()=>editor&&select(editor.snapshot().ids));
  $('editor-clear-selection').addEventListener('click',()=>select(new Uint32Array()));
+ $('editor-frame-selection').addEventListener('click',()=>frameView(true));
+ $('editor-frame-all').addEventListener('click',()=>frameView(false));
  $('editor-export').addEventListener('click',exportScene);
  $('editor-save-project').addEventListener('click',saveProject);
  $('editor-undo').addEventListener('click',()=>history('undo'));$('editor-redo').addEventListener('click',()=>history('redo'));
@@ -177,6 +180,7 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
   if(command&&key==='z'){e.preventDefault();history(e.shiftKey?'redo':'undo');}
   else if(command&&key==='y'){e.preventDefault();history('redo');}
   else if(command&&key==='a'&&document.activeElement===canvas){e.preventDefault();select(editor.snapshot().ids);}
+  else if(!command&&!e.altKey&&!e.repeat&&key==='f'){e.preventDefault();frameView(!e.shiftKey&&editor.stats().selected>0);}
   else if(!command&&!e.altKey&&!e.repeat&&['v','s','b','g'].includes(key)){e.preventDefault();setTool({v:'orbit',s:'select',b:'box',g:'move'}[key]);}
   else if(!command&&key==='escape'){clearGesture();select(new Uint32Array());}
   else if(!command&&key==='delete'&&document.activeElement===canvas&&!$('editor-delete').disabled){e.preventDefault();$('editor-delete').click();}
@@ -215,7 +219,7 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
    if(g.tool==='move'){
     if(Math.hypot(dx,dy)>3){
      // Camera-target-plane motion, one undoable operation on release.
-     const pose=cameraPose(camera),unit=camera.distance*2*Math.tan(Math.PI/8)/Math.max(canvas.clientHeight,1);
+     const pose=cameraPose(camera),unit=cameraPlaneUnits(camera,canvas.clientHeight,getAspect());
      edit('Move selection in view',e=>e.translate(pose.right.map((v,i)=>unit*(v*dx-pose.up[i]*dy))));
     }
    }else if(g.tool==='box'&&Math.hypot(dx,dy)>3){
