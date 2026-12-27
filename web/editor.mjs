@@ -92,10 +92,10 @@ export class SceneEditor {
    count[status]++;
    if(!project.workingExplicitCovariance){
     const variance=Math.fround(r*r/9),expected=[variance,0,0,variance,0,variance];
-    if(cov.some((v,k)=>v!==expected[k]))throw new Error('Implicit covariance is inconsistent with working radius.');
+    if(cov.some((v,k)=>!Object.is(v,expected[k])))throw new Error('Implicit covariance is inconsistent with working radius.');
    }
    if(project.revision===0){
-    if(status!==VISIBLE||project.workingExplicitCovariance!==editor.#explicitCov||r!==original.radii[i]||p.some((v,k)=>v!==original.positions[i*3+k])||cov.some((v,k)=>v!==original.covariance[i*6+k])||Array.from(w.colors.subarray(i*4,i*4+4)).some((v,k)=>v!==original.colors[i*4+k]))throw new Error('Revision-zero project must retain the original scene.');
+    if(status!==VISIBLE||project.workingExplicitCovariance!==editor.#explicitCov||r!==original.radii[i]||p.some((v,k)=>!Object.is(v,original.positions[i*3+k]))||cov.some((v,k)=>!Object.is(v,original.covariance[i*6+k]))||Array.from(w.colors.subarray(i*4,i*4+4)).some((v,k)=>v!==original.colors[i*4+k]))throw new Error('Revision-zero project must retain the original scene.');
    }
   }
   if(count[VISIBLE]<1)throw new Error('Project must retain at least one visible point.');

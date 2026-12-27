@@ -93,3 +93,15 @@ test('checksum alone does not authorize forged invalid working state',async()=>{
  const wrongLayout=await changeHeader(bytes,h=>h.count=3);
  await assert.rejects(importEditorProject(wrongLayout,subtle),/payload length/);
 });
+
+test('revision-zero source identity includes exact Float32 signed-zero bits',async()=>{
+ const s=source();s.covariance[1]=0;s.covariance[2]=0;s.covariance[4]=0;
+ const e=new SceneEditor(s),bytes=await exportEditorProject(e,options,subtle),l=layout(bytes);
+ for(const offset of [l.workingStart+4,l.workingStart+l.h.count*20+4]){
+  const bad=copy(bytes),view=new DataView(bad.buffer);assert(Object.is(view.getFloat32(offset,true),0));
+  view.setFloat32(offset,-0,true);
+  await assert.rejects(importEditorProject(await resign(bad),subtle),/Revision-zero/);
+ }
+ const good=await importEditorProject(bytes,subtle);
+ assert.equal(await sceneFingerprint(good.editor.sourceSnapshot(),subtle),await sceneFingerprint(good.editor.snapshot().scene,subtle));
+});
