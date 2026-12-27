@@ -44,7 +44,7 @@ compile_shader=gl("CompileShader",None,U);shader_iv=gl("GetShaderiv",None,U,U,C.
 create_program=gl("CreateProgram",U);attach=gl("AttachShader",None,U,U);link=gl("LinkProgram",None,U);program_iv=gl("GetProgramiv",None,U,U,C.POINTER(I));program_log=gl("GetProgramInfoLog",None,U,I,C.POINTER(I),P)
 use=gl("UseProgram",None,U)
 root=Path(__file__).resolve().parents[1]
-sources=json.loads(subprocess.check_output(["node","--input-type=module","-e","import {shaderSources} from './web/renderer.mjs'; console.log(JSON.stringify(shaderSources));"],cwd=root))
+sources=json.loads(subprocess.check_output(["node","--input-type=module","-e","import {shaderSources,editorShaderSources} from './web/renderer.mjs'; console.log(JSON.stringify({...shaderSources,...editorShaderSources}));"],cwd=root))
 prog=create_program()
 for key,kind in [("vertex",0x8B31),("fragment",0x8B30)]:
     shader=create_shader(kind);s=S(sources[key].encode())
@@ -101,3 +101,56 @@ assert b[1]>8*b[0],b
 assert c[2]>0.7*c[0] and math.isclose(c[0],c[1],rel_tol=.02),c
 seti("uRawPoints",1);raw=render([.25,0,0,.0144,0,.0144]);assert raw[0]<1 and raw[1]<1,raw
 print("GLSL ES linked and rasterized oriented splats. Alpha-weighted pixel moments:",a,b,c,"raw",raw)
+
+
+# Compile the exact editor variations and rasterize the ID pass at one
+# pixel. Two overlapping splats exercise the same submission-order policy
+# as the color renderer: the last visible fragment wins, not nearest center.
+def editor_program(vertex,fragment):
+    program=create_program()
+    for key,kind in [(vertex,0x8B31),(fragment,0x8B30)]:
+        shader=create_shader(kind);s=S(sources[key].encode())
+        shader_source(shader,1,C.byref(s),None);compile_shader(shader)
+        status=I();shader_iv(shader,0x8B81,C.byref(status));buf=C.create_string_buffer(4096)
+        shader_log(shader,len(buf),None,buf)
+        assert status.value,f"{key} shader failed: {buf.value!r}"
+        attach(program,shader)
+    link(program);status=I();program_iv(program,0x8B82,C.byref(status));buf=C.create_string_buffer(4096)
+    program_log(program,len(buf),None,buf)
+    assert status.value,f"Editor program failed: {buf.value!r}"
+    use(program)
+    return program
+def configure_editor():
+    setmat("uView",[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1])
+    setmat("uProjection",[f,0,0,0,0,f,0,0,0,0,(far+near)*d,-1,0,0,2*far*near*d,0])
+    setvec2("uViewport",W,H);setf("uFootprint",1);seti("uRawPoints",0)
+    seti("uGeometry",0);seti("uColor",1);seti("uTextureWidth",3)
+prog=editor_program("pickVertex","pickFragment")
+configure_editor()
+disable=gl("Disable",None,U);disable(0x0BE2);disable(0x0BD0)
+# Two RGBA32F geometry rows, each of three texels.
+active(0x84C0);bind_tex(0x0DE1,textures[0])
+cov=[.09,0,0,.09,0,.09]
+tex_image(0x0DE1,0,0x8814,3,2,0,0x1908,0x1406,(F*24)(0,0,-6,0,*cov,0,0,0,0,-4,0,*cov,0,0))
+texture(1,0x8058,0x1401,(B*12)(240,40,20,255,20,40,240,255,0,0,0,0))
+idx2=(U*2)(0,1);bind_buffer(0x8892,index);buffer_data(0x8892,C.sizeof(idx2),idx2,0x88E8)
+viewport(0,0,1,1)
+def pick(px,py):
+    setvec2("uPickOffset",W-2*px-1,H-2*py-1)
+    clear(0x4000);draw(0x0005,0,4,2);finish()
+    pixel=(B*4)();read_pixels(0,0,1,1,0x1908,0x1401,pixel)
+    assert get_error()==0,"OpenGL error after ID pick"
+    return list(pixel)
+assert pick(W//2,H//2)==[2,0,0,255],"Top overlapping splat was not selected"
+assert pick(3,3)==[0,0,0,0],"Background encoded a false ID"
+texture(1,0x8058,0x1401,(B*12)(240,40,20,255,20,40,240,0,0,0,0,0))
+assert pick(W//2,H//2)==[1,0,0,255],"Invisible top splat occluded ID selection"
+seti("uRawPoints",1)
+assert pick(W//2,H//2)==[2,0,0,255],"Raw points should remain pickable independent of alpha"
+prog=editor_program("selectionVertex","selectionFragment")
+configure_editor()
+viewport(0,0,W,H);enable(0x0BE2);clear(0x4000);draw(0x0005,0,4,2);finish()
+pixels=(B*(W*H*4))();read_pixels(0,0,W,H,0x1908,0x1401,pixels)
+assert get_error()==0,"OpenGL error after selection raster"
+assert any(pixels[i+3]>70 and pixels[i+2]>pixels[i] for i in range(0,len(pixels),4)),"Selection shader did not rasterize a blue outline"
+print("Editor GLSL: exact one-pixel ID projection, overlap/alpha/raw-point behavior and selection outline rasterized.")
