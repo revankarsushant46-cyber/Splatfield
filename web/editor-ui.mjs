@@ -85,6 +85,7 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
   $('editor-clear-selection').disabled=!selected;
   $('editor-frame-selection').disabled=!selected;$('editor-frame-all').disabled=!ready;
   $('voxel-size').disabled=!ready;$('editor-preview-voxel').disabled=!ready;
+  for(const id of ['outlier-radius','outlier-neighbors','editor-preview-outliers'])$(id).disabled=!ready;
   $('editor-transform').disabled=!selected;
   $('editor-appearance').disabled=!selected;
   $('editor-hide').disabled=!selected||s.selected>=s.visible;
@@ -162,6 +163,16 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
    editor.select(ids);refresh();
    notice(ids.length?number(ids.length)+' thinning candidates selected; '+number(editor.stats().visible-ids.length)+' would remain. Hide to preview reduction, then undo if needed.':'No redundant centers in this voxel grid.');
   }catch(error){notice(error.message||'Voxel preview failed.',true);}
+ });
+ $('editor-preview-outliers').addEventListener('click',()=>{
+  if(!enabled||!editor)return;
+  try{
+   const r=$('outlier-radius'),n=$('outlier-neighbors');
+   if(!r.checkValidity()||!n.checkValidity()||!r.value.trim()||!n.value.trim())throw new Error('Enter a valid neighbor radius and minimum count.');
+   const ids=editor.radiusOutlierCandidates(r.valueAsNumber,n.valueAsNumber);
+   editor.select(ids);refresh();
+   notice(ids.length?number(ids.length)+' sparse centers selected; review before hiding.':'No centers fall below this neighbor threshold.');
+  }catch(error){notice(error.message||'Outlier search failed.',true);}
  });
  $('editor-frame-selection').addEventListener('click',()=>frameView(true));
  $('editor-frame-all').addEventListener('click',()=>frameView(false));

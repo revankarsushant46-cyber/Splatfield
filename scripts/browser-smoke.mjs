@@ -494,6 +494,22 @@ try{
  assert.equal(await stateText('editor-visible'),'4');
  console.log('Frame smoke: view-only selection fit, geometry translated 300 units outside source view, visible-scene fit and actual GPU click picking.');
 
+ // Exact radius outlier preview on actual imported/edited visible fixture.
+ const outlierScene=saved.editor.snapshot().scene,expectedOutliers=[];
+ const rr=0.2;
+ for(let i=0;i<outlierScene.count;i++){
+  let neighbors=0;for(let j=0;j<outlierScene.count;j++)if(i!==j){
+   let sum=0;for(let k=0;k<3;k++)sum+=(outlierScene.positions[i*3+k]-outlierScene.positions[j*3+k])**2;
+   if(sum<=rr*rr)neighbors++;
+  }
+  if(neighbors<1)expectedOutliers.push(i);
+ }
+ await evaluate("document.querySelector('.radius-selection').open=true;"+d('outlier-radius')+".value='0.2';"+d('outlier-neighbors')+".value='1'");
+ await click('editor-preview-outliers');
+ assert.equal(await stateText('editor-selected'),String(expectedOutliers.length));
+ assert.equal(await stateText('editor-visible'),'4');
+ await evaluate("document.querySelector('.radius-selection').open=false");
+ console.log('Radius neighbor selection checked on the visible fixture.');
  // Actual voxel reduction preview changes selection only, then existing
  // reversible Hide commits selected candidates. Translate all visible
  // fixture points into the same positive cell to force a real reduction.
