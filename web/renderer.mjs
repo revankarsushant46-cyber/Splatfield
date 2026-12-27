@@ -76,14 +76,62 @@ void main(){
 }
 `;
 export const shaderSources={vertex:VERTEX,fragment:FRAGMENT};
+
+ // Editor shaders are independent variations of the render geometry. The
+ // benchmark program remains byte-for-byte identical and overlay-free.
+ const PICK_VERTEX=VERTEX
+  .replace('flat out vec4 vColor;','flat out vec4 vColor;\nflat out uint vId;\nuniform vec2 uPickOffset;')
+  .replace('int i=int(aIndex),t=i*3;','vId=aIndex+1u;\n int i=int(aIndex),t=i*3;')
+  .replace('gl_Position=clip;','clip.xy=clip.xy*uViewport+clip.w*uPickOffset;\n gl_Position=clip;');
+ const PICK_FRAGMENT=`#version 300 es
+ precision highp float;
+ precision highp int;
+ in vec2 vLocal;
+ flat in vec4 vColor;
+ flat in uint vId;
+ uniform int uRawPoints;
+ out vec4 outColor;
+ void main(){
+  float r2=dot(vLocal,vLocal);
+  if(r2>1.0)discard;
+  float opacity=uRawPoints==1?0.95:exp(-4.5*r2)*vColor.a;
+  if(opacity<0.008)discard;
+  // Zero is background. Compact indices are limited to 250000.
+  outColor=vec4(float(vId&255u),float((vId>>8u)&255u),float((vId>>16u)&255u),255.0)/255.0;
+ }
+ `;
+ const SELECTION_FRAGMENT=`#version 300 es
+ precision highp float;
+ precision highp int;
+ in vec2 vLocal;
+ flat in vec4 vColor;
+ uniform int uRawPoints;
+ out vec4 outColor;
+ void main(){
+  float r2=dot(vLocal,vLocal);
+  if(r2>1.0)discard;
+  // Deliberate x-ray selection: show outlines of selected submitted splats,
+  // even when they are behind another splat. Do not alter their real colors.
+  float ring=smoothstep(0.48,0.76,r2)*(1.0-smoothstep(.92,1.0,r2));
+  outColor=vec4(.10,.37,.95, mix(.12,.84,ring));
+ }
+ `;
+ export const editorShaderSources=Object.freeze({pickVertex:PICK_VERTEX,pickFragment:PICK_FRAGMENT,selectionVertex:VERTEX,selectionFragment:SELECTION_FRAGMENT});
+
 function compile(gl,type,source){
  const s=gl.createShader(type);if(!s)throw new Error('Could not allocate shader.');
  gl.shaderSource(s,source);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){const message=gl.getShaderInfoLog(s);gl.deleteShader(s);throw new Error('GPU shader compilation failed: '+(message||'unknown error'));}return s;
 }
-function link(gl){
- const vertex=compile(gl,gl.VERTEX_SHADER,VERTEX),fragment=compile(gl,gl.FRAGMENT_SHADER,FRAGMENT),p=gl.createProgram();
- gl.attachShader(p,vertex);gl.attachShader(p,fragment);gl.linkProgram(p);gl.deleteShader(vertex);gl.deleteShader(fragment);
- if(!gl.getProgramParameter(p,gl.LINK_STATUS)){const message=gl.getProgramInfoLog(p);gl.deleteProgram(p);throw new Error('GPU program linking failed: '+(message||'unknown error'));}return p;
+function link(gl,vertexSource=VERTEX,fragmentSource=FRAGMENT){
+ let vertex,fragment,p;
+ try{
+  vertex=compile(gl,gl.VERTEX_SHADER,vertexSource);fragment=compile(gl,gl.FRAGMENT_SHADER,fragmentSource);p=gl.createProgram();
+  if(!p)throw new Error('Could not allocate GPU program.');
+  gl.attachShader(p,vertex);gl.attachShader(p,fragment);gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error('GPU program linking failed: '+(gl.getProgramInfoLog(p)||'unknown error'));
+  return p;
+ }catch(error){if(p)gl.deleteProgram(p);throw error;}
+ finally{if(vertex)gl.deleteShader(vertex);if(fragment)gl.deleteShader(fragment);}
 }
 export function viewportSize(cssWidth,cssHeight,dpr,scale,maxPixels=2300000){
  const w=Math.max(1,cssWidth),h=Math.max(1,cssHeight),ratio=Math.min(2,Math.max(1,dpr))*clamp(scale,.35,1);
@@ -123,22 +171,43 @@ function uploadTexture(gl,internalFormat,format,type,width,height,data){
  const error=gl.getError();if(error!==gl.NO_ERROR){gl.deleteTexture(texture);throw new Error('GPU texture upload failed (WebGL error '+error+').');}
  return texture;
 }
+
+const uniformNames=['uView','uProjection','uGeometry','uColor','uTextureWidth','uViewport','uFootprint','uRawPoints'];
+function uniformsFor(gl,program,names=uniformNames){return Object.fromEntries(names.map(name=>[name,gl.getUniformLocation(program,name)]));}
+function projectionFor(width,height){
+ return perspective(Math.min(1.7,2*Math.atan(Math.tan(Math.PI/8)*Math.max(1,1.46/(width/height)))),width/height);
+}
+function stableMapping(ids,count){
+ if(ids==null)return null;
+ if(!(ids instanceof Uint32Array)||ids.length!==count)throw new Error('Invalid stable selection IDs.');
+ for(let i=1;i<count;i++)if(ids[i]<=ids[i-1])throw new Error('Stable IDs must be unique and sorted.');
+ return ids.slice();
+}
+function idIndex(ids,id,count){
+ if(!Number.isInteger(id)||id<0||id>0xffffffff)return -1;
+ if(!ids)return id<count?id:-1;
+ let lo=0,hi=ids.length;
+ while(lo<hi){const mid=(lo+hi)>>>1;if(ids[mid]<id)lo=mid+1;else hi=mid;}
+ return ids[lo]===id?lo:-1;
+}
+function validWindow(cssWidth,cssHeight){return Number.isFinite(cssWidth)&&Number.isFinite(cssHeight)&&cssWidth>0&&cssHeight>0;}
 export class SplatRenderer {
  constructor(canvas){
   const gl=canvas.getContext('webgl2',{alpha:true,premultipliedAlpha:true,antialias:false,depth:false,stencil:false,preserveDrawingBuffer:false,powerPreference:'low-power'});
   if(!gl)throw new Error('WebGL2 is unavailable. Enable browser hardware acceleration or try a compatible browser.');
   this.canvas=canvas;this.gl=gl;this.program=link(gl);this.vao=gl.createVertexArray();this.textures=[];
-  this.uniforms=Object.fromEntries(['uView','uProjection','uGeometry','uColor','uTextureWidth','uViewport','uFootprint','uRawPoints'].map(name=>[name,gl.getUniformLocation(this.program,name)]));
+  this.uniforms=uniformsFor(gl,this.program);
   this.maxTextureSize=gl.getParameter(gl.MAX_TEXTURE_SIZE);this.scene=null;this.active=new Uint32Array();this.lastForward=null;this.density=.39;this.bytes=0;this.attributeBytes=0;this.indexBytes=0;
   this.indexBuffer=gl.createBuffer();
+  this.ids=null;this.selection=null;this.selectionDirty=true;this.selectionCount=0;this.pickResources=null;this.selectionResources=null;
   if(!this.vao||!this.indexBuffer)throw new Error('GPU buffer allocation failed.');
   gl.bindVertexArray(this.vao);
   gl.bindBuffer(gl.ARRAY_BUFFER,this.indexBuffer);gl.enableVertexAttribArray(0);gl.vertexAttribIPointer(0,1,gl.UNSIGNED_INT,0,0);gl.vertexAttribDivisor(0,1);
   gl.bindVertexArray(null);
   gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.disable(gl.DEPTH_TEST);gl.clearColor(0,0,0,0);
  }
- setScene(scene,density=.39){
-  const gl=this.gl,packed=packSceneTextures(scene,this.maxTextureSize),textures=[];
+ setScene(scene,density=.39,ids=null){
+  const gl=this.gl,packed=packSceneTextures(scene,this.maxTextureSize),mapping=stableMapping(ids,scene.count),textures=[];
   // Keep the old scene intact if an allocation fails while importing.
   try{
    gl.activeTexture(gl.TEXTURE0);textures.push(uploadTexture(gl,gl.RGBA32F,gl.RGBA,gl.FLOAT,packed.width,packed.rows,packed.geometry));
@@ -146,30 +215,139 @@ export class SplatRenderer {
   }catch(error){for(const t of textures)gl.deleteTexture(t);throw error;}
   for(const t of this.textures)gl.deleteTexture(t);this.textures=textures;
   this.scene=scene;this.textureWidth=packed.width;this.attributeBytes=packed.bytes;
+  this.ids=mapping;this.selection=null;this.selectionDirty=true;this.selectionCount=0;
   this.setDensity(density);
  }
  setDensity(density){
   this.density=clamp(density,.05,1);
-  this.active=densityIndices(this.scene?.count||0,this.density);this.lastForward=null;
+  this.active=densityIndices(this.scene?.count||0,this.density);this.lastForward=null;this.selectionDirty=true;
  }
- draw(camera,{scale=.85,footprint=1.16,rawPoints=false,dpr=1,cssWidth=this.canvas.clientWidth,cssHeight=this.canvas.clientHeight}={}){
-  if(!this.scene)return null;
-  const gl=this.gl,{width,height}=viewportSize(cssWidth,cssHeight,dpr,scale);
-  if(this.canvas.width!==width||this.canvas.height!==height){this.canvas.width=width;this.canvas.height=height;}
-  gl.viewport(0,0,width,height);gl.clear(gl.COLOR_BUFFER_BIT);
-  const pose=cameraPose(camera),forward=pose.forward;
+ setSelection(stableIds){
+  if(!this.scene)return;
+  if(stableIds==null||typeof stableIds[Symbol.iterator]!=='function')throw new Error('Selection must be iterable.');
+  const mask=new Uint8Array(this.scene.count);let count=0;
+  for(const id of stableIds){const i=idIndex(this.ids,id,this.scene.count);if(i>=0&&!mask[i]){mask[i]=1;count++;}}
+  this.selection=count?mask:null;this.selectionCount=count;this.selectionDirty=true;
+ }
+ _ensureOrder(forward){
+  const gl=this.gl;
   if(!this.lastForward||forward.some((v,i)=>Math.abs(v-this.lastForward[i])>.0008)){
    const order=depthOrder(this.scene.positions,this.active,forward);
    gl.bindBuffer(gl.ARRAY_BUFFER,this.indexBuffer);gl.bufferData(gl.ARRAY_BUFFER,order,gl.DYNAMIC_DRAW);
    this.indexBytes=order.byteLength;this.lastForward=[...forward];
   }
-  gl.useProgram(this.program);gl.uniformMatrix4fv(this.uniforms.uView,false,pose.view);gl.uniformMatrix4fv(this.uniforms.uProjection,false,perspective(Math.min(1.7,2*Math.atan(Math.tan(Math.PI/8)*Math.max(1,1.46/(width/height)))),width/height));
-  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,this.textures[0]);gl.uniform1i(this.uniforms.uGeometry,0);
-  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,this.textures[1]);gl.uniform1i(this.uniforms.uColor,1);
-  gl.uniform1i(this.uniforms.uTextureWidth,this.textureWidth);gl.uniform2f(this.uniforms.uViewport,width,height);gl.uniform1f(this.uniforms.uFootprint,footprint);gl.uniform1i(this.uniforms.uRawPoints,rawPoints?1:0);
+ }
+ _bindProgram(program,uniforms,pose,width,height,footprint,rawPoints){
+  const gl=this.gl;
+  gl.useProgram(program);gl.uniformMatrix4fv(uniforms.uView,false,pose.view);gl.uniformMatrix4fv(uniforms.uProjection,false,projectionFor(width,height));
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,this.textures[0]);gl.uniform1i(uniforms.uGeometry,0);
+  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,this.textures[1]);gl.uniform1i(uniforms.uColor,1);
+  gl.uniform1i(uniforms.uTextureWidth,this.textureWidth);gl.uniform2f(uniforms.uViewport,width,height);gl.uniform1f(uniforms.uFootprint,footprint);gl.uniform1i(uniforms.uRawPoints,rawPoints?1:0);
+ }
+ _initPick(){
+  if(this.pickResources)return this.pickResources;
+  const gl=this.gl;let program,texture,framebuffer;
+  try{
+   program=link(gl,PICK_VERTEX,PICK_FRAGMENT);
+   framebuffer=gl.createFramebuffer();if(!framebuffer)throw new Error('GPU picking framebuffer allocation failed.');
+   gl.activeTexture(gl.TEXTURE0);
+   texture=uploadTexture(gl,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,1,1,null);
+   gl.bindFramebuffer(gl.FRAMEBUFFER,framebuffer);
+   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,texture,0);
+   if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw new Error('GPU picking framebuffer incomplete.');
+   this.pickResources={program,texture,framebuffer,uniforms:uniformsFor(gl,program,[...uniformNames,'uPickOffset'])};
+   return this.pickResources;
+  }catch(error){if(framebuffer)gl.deleteFramebuffer(framebuffer);if(texture)gl.deleteTexture(texture);if(program)gl.deleteProgram(program);throw error;}
+  finally{gl.bindFramebuffer(gl.FRAMEBUFFER,null);}
+ }
+ // Click coordinates are CSS pixels relative to the canvas (top-left).
+ // Recenter only the clip-space rectangle onto a 1×1 framebuffer. This
+ // preserves the original projection, sample location and Gaussian footprint.
+ // The last submitted visible fragment wins, matching the renderer's actual
+ // back-to-front bucket ordering (including ties); no picking-only depth sort.
+ pick(camera,{x,y,scale=.85,footprint=1.16,rawPoints=false,dpr=1,cssWidth=this.canvas.clientWidth,cssHeight=this.canvas.clientHeight}={}){
+  if(!this.scene||!validWindow(cssWidth,cssHeight)||!Number.isFinite(x)||!Number.isFinite(y)||x<0||y<0||x>=cssWidth||y>=cssHeight)return null;
+  const gl=this.gl,{width,height}=viewportSize(cssWidth,cssHeight,dpr,scale),pose=cameraPose(camera);
+  const px=Math.min(width-1,Math.floor(x*width/cssWidth)),py=height-1-Math.min(height-1,Math.floor(y*height/cssHeight));
+  const resources=this._initPick(),pixel=new Uint8Array(4),blend=gl.isEnabled(gl.BLEND),dither=gl.isEnabled(gl.DITHER);
+  try{
+   this._ensureOrder(pose.forward);
+   gl.bindFramebuffer(gl.FRAMEBUFFER,resources.framebuffer);gl.viewport(0,0,1,1);
+   gl.disable(gl.BLEND);gl.disable(gl.DITHER);gl.clear(gl.COLOR_BUFFER_BIT);
+   this._bindProgram(resources.program,resources.uniforms,pose,width,height,footprint,rawPoints);
+   gl.uniform2f(resources.uniforms.uPickOffset,width-2*px-1,height-2*py-1);
+   gl.bindVertexArray(this.vao);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,this.active.length);
+   gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+   if(gl.isContextLost?.()||gl.getError()!==gl.NO_ERROR)throw new Error('GPU picking readback failed.');
+   const index=pixel[0]+pixel[1]*256+pixel[2]*65536-1;
+   return pixel[3]===255&&index>=0&&index<this.scene.count?(this.ids?this.ids[index]:index):null;
+  }finally{
+   gl.bindVertexArray(null);gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,this.canvas.width,this.canvas.height);
+   if(blend)gl.enable(gl.BLEND);else gl.disable(gl.BLEND);
+   if(dither)gl.enable(gl.DITHER);else gl.disable(gl.DITHER);
+  }
+ }
+ // Marquee selection is explicitly center-based and through-depth. It uses
+ // submitted density indices to avoid invisible detail unexpectedly selected.
+ pickRectangle(camera,{x0,y0,x1,y1,scale=.85,rawPoints=false,dpr=1,cssWidth=this.canvas.clientWidth,cssHeight=this.canvas.clientHeight}={}){
+  if(!this.scene||!validWindow(cssWidth,cssHeight)||![x0,y0,x1,y1].every(Number.isFinite))return new Uint32Array();
+  const left=Math.max(0,Math.min(x0,x1)),right=Math.min(cssWidth,Math.max(x0,x1)),top=Math.max(0,Math.min(y0,y1)),bottom=Math.min(cssHeight,Math.max(y0,y1));
+  if(left>right||top>bottom)return new Uint32Array();
+  const {width,height}=viewportSize(cssWidth,cssHeight,dpr,scale),pose=cameraPose(camera),projection=projectionFor(width,height);
+  const view=pose.view,positions=this.scene.positions,colors=this.scene.colors,selected=new Uint32Array(this.active.length);
+  let count=0;
+  // Allocation-free projection per point; only the bounded output buffer.
+  for(const i of this.active){
+   if(!rawPoints&&colors[i*4+3]<3)continue;
+   const at=i*3,px=positions[at],py=positions[at+1],pz=positions[at+2],d=-(view[2]*px+view[6]*py+view[10]*pz+view[14]);
+   if(d<=.04||d>=160)continue;
+   const vx=view[0]*px+view[4]*py+view[8]*pz+view[12],vy=view[1]*px+view[5]*py+view[9]*pz+view[13];
+   const x=(.5+.5*vx*projection[0]/d)*cssWidth,y=(.5-.5*vy*projection[5]/d)*cssHeight;
+   if(x>=left&&x<=right&&y>=top&&y<=bottom)selected[count++]=this.ids?this.ids[i]:i;
+  }
+  return selected.slice(0,count);
+ }
+ _initSelection(){
+  if(this.selectionResources)return this.selectionResources;
+  const gl=this.gl;let program,vao,buffer;
+  try{
+   program=link(gl,VERTEX,SELECTION_FRAGMENT);vao=gl.createVertexArray();buffer=gl.createBuffer();
+   if(!vao||!buffer)throw new Error('GPU selection allocation failed.');
+   gl.bindVertexArray(vao);gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.enableVertexAttribArray(0);gl.vertexAttribIPointer(0,1,gl.UNSIGNED_INT,0,0);gl.vertexAttribDivisor(0,1);
+   this.selectionResources={program,vao,buffer,uniforms:uniformsFor(gl,program),count:0};
+   return this.selectionResources;
+  }catch(error){if(vao)gl.deleteVertexArray(vao);if(buffer)gl.deleteBuffer(buffer);if(program)gl.deleteProgram(program);throw error;}
+  finally{gl.bindVertexArray(null);}
+ }
+ _drawSelection(pose,width,height,footprint,rawPoints){
+  if(!this.selection)return;
+  const gl=this.gl,r=this._initSelection();
+  if(this.selectionDirty){
+   const selected=this.active.filter(i=>this.selection[i]);
+   gl.bindBuffer(gl.ARRAY_BUFFER,r.buffer);gl.bufferData(gl.ARRAY_BUFFER,selected,gl.DYNAMIC_DRAW);r.count=selected.length;this.selectionDirty=false;
+  }
+  if(!r.count)return;
+  this._bindProgram(r.program,r.uniforms,pose,width,height,footprint,rawPoints);
+  gl.bindVertexArray(r.vao);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,r.count);gl.bindVertexArray(null);
+ }
+ draw(camera,{scale=.85,footprint=1.16,rawPoints=false,dpr=1,cssWidth=this.canvas.clientWidth,cssHeight=this.canvas.clientHeight,showSelection=false}={}){
+  if(!this.scene)return null;
+  const gl=this.gl,{width,height}=viewportSize(cssWidth,cssHeight,dpr,scale);
+  if(this.canvas.width!==width||this.canvas.height!==height){this.canvas.width=width;this.canvas.height=height;}
+  gl.viewport(0,0,width,height);gl.clear(gl.COLOR_BUFFER_BIT);
+  const pose=cameraPose(camera);
+  this._ensureOrder(pose.forward);
+  this._bindProgram(this.program,this.uniforms,pose,width,height,footprint,rawPoints);
   gl.bindVertexArray(this.vao);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,this.active.length);gl.bindVertexArray(null);
+  if(showSelection===true)this._drawSelection(pose,width,height,footprint,rawPoints);
+  // The regression storage measure counts only scene attributes and submitted
+  // indices. Editor-only buffers never contribute to the capture protocol.
   this.bytes=this.attributeBytes+this.indexBytes;
   return {width,height,drawn:this.active.length,total:this.scene.count,estimateBytes:this.bytes};
  }
- dispose(){const gl=this.gl;for(const t of this.textures)gl.deleteTexture(t);gl.deleteBuffer(this.indexBuffer);gl.deleteVertexArray(this.vao);gl.deleteProgram(this.program);}
+ dispose(){
+  const gl=this.gl;for(const t of this.textures)gl.deleteTexture(t);gl.deleteBuffer(this.indexBuffer);gl.deleteVertexArray(this.vao);gl.deleteProgram(this.program);
+  if(this.pickResources){const r=this.pickResources;gl.deleteFramebuffer(r.framebuffer);gl.deleteTexture(r.texture);gl.deleteProgram(r.program);this.pickResources=null;}
+  if(this.selectionResources){const r=this.selectionResources;gl.deleteBuffer(r.buffer);gl.deleteVertexArray(r.vao);gl.deleteProgram(r.program);this.selectionResources=null;}
+ }
 }

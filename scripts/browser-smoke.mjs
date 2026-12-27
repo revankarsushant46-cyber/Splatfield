@@ -10,6 +10,8 @@ import {fileURLToPath} from 'node:url';
 import {setTimeout as pause} from 'node:timers/promises';
 import {loadAssets,createStaticServer} from '../serve.mjs';
 import {validateCapture,compareCaptures} from '../web/regression-compare.mjs';
+import {parsePly} from '../web/ply.mjs';
+import {defaultCamera,cameraPose,perspective,transformPoint} from '../web/math.mjs';
 
 async function waitFor(fn,label,ms=45000){
  const end=Date.now()+ms;
@@ -177,6 +179,84 @@ try{
  await click('regression-cancel');
  await waitFor(()=>evaluate(d('regression-progress')+'.hidden && '+d('regression-status')+'.textContent.includes("Previous saved slot preserved")'),'capture cancellation retains slot');
  assert.equal(await stateText('reg-baseline-state'),'Ready');
+
+ // Editor workflow: actual GPU click picking, selected-only edit,
+ // visibility/history, valid PLY download, and a locked edited comparison.
+ await click('regression-close');
+ await click('reset-camera');
+ await evaluate("document.querySelector('#mode [data-mode=gaussian]').click()");
+ await click('editor-edit-tab');
+ assert.equal(await evaluate(d('edit-inspector')+'.hidden'),false);
+ assert.equal(await evaluate(d('render-inspector')+'.hidden'),true);
+ assert.equal(await stateText('editor-visible'),'6');
+ assert.equal(await stateText('editor-selected'),'0');
+ assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'),true,'desktop viewport fits');
+ await evaluate("document.querySelector('.tool-button[data-tool=select]').click()");
+ const original=parsePly(await readFile(scene)),camera={...defaultCamera(),target:[0,0,0],distance:10.6};
+ const view=cameraPose(camera).view;
+ const rect=await waitFor(async()=>{
+  const r=await evaluate("(()=>{let c="+d('scene-canvas')+",r=c.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,cw:c.width,ch:c.height}})()");
+  return r&&r.w>0&&r.h>0&&r.cw>0&&r.ch>0?r:false;
+ },'editor viewport');
+ const aspect=rect.cw/rect.ch,fov=Math.min(1.7,2*Math.atan(Math.tan(Math.PI/8)*Math.max(1,1.46/aspect))),projection=perspective(fov,aspect);
+ const centers=[];
+ for(let i=0;i<original.count;i++){
+  const p=transformPoint(view,original.positions.subarray(i*3,i*3+3)),q=transformPoint(projection,p);
+  if(q[3]>0&&original.colors[i*4+3]>20){
+   const x=rect.x+(q[0]/q[3]+1)*rect.w*.5,y=rect.y+(1-q[1]/q[3])*rect.h*.5;
+   if(x>=rect.x&&x<rect.x+rect.w&&y>=rect.y&&y<rect.y+rect.h)centers.push({x,y});
+  }
+ }
+ assert(centers.length>0,'fixture projects into editor viewport');
+ for(const {x,y} of centers){
+  await cdp.send('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',buttons:1,clickCount:1});
+  await cdp.send('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',buttons:0,clickCount:1});
+  if(await stateText('editor-selected')==='1')break;
+ }
+ assert.equal(await stateText('editor-selected'),'1','GPU click selects a stable visible point');
+ // Same scene/settings with a selected point must produce identical image
+ // samples: the editor highlight is excluded from capture rendering.
+ await click('open-regression');
+ await rm(join(profile,'splatfield-candidate.json'),{force:true});
+ await click('reg-candidate-capture');
+ await waitFor(()=>evaluate(d('regression-progress')+'.hidden && !'+d('reg-candidate-save')+'.disabled && '+d('regression-status')+'.textContent.includes("Candidate captured")'),'selected scene recapture',60000);
+ const selectedCapture=validateCapture(await download('reg-candidate-save','splatfield-candidate.json'));
+ assert.deepEqual(selectedCapture.scene.cameraFrame,baseline.scene.cameraFrame);
+ assert.equal(selectedCapture.scene.fingerprint,baseline.scene.fingerprint);
+ assert.deepEqual(selectedCapture.snapshots,baseline.snapshots,'selection highlight never contaminates capture');
+ await click('regression-close');
+
+ await evaluate(d('edit-translate-x')+".value='0.2'");
+ await click('edit-translate');
+ await waitFor(()=>evaluate(d('editor-history')+'.textContent.includes("Move selection")'),'translation undo item');
+ assert.equal(await stateText('editor-selected'),'1');
+ await click('editor-hide');
+ assert.equal(await stateText('editor-visible'),'5');assert.equal(await stateText('editor-hidden'),'1');
+ await click('editor-undo');assert.equal(await stateText('editor-visible'),'6');assert.equal(await stateText('editor-selected'),'1');
+ await click('editor-undo');await click('editor-redo');
+ assert.match(await stateText('editor-history'),/Move selection/);
+ const editedPly=join(profile,'oriented-gaussians-edited.ply');await click('editor-export');
+ await waitFor(async()=>{const st=await stat(editedPly);return st.size>0;},'editor binary PLY download');
+ const edited=parsePly(await readFile(editedPly));
+ assert.equal(edited.count,6);assert.equal(edited.trained,true);
+ assert(edited.positions.some((n,i)=>Math.abs(n-original.positions[i])>.01),'edited PLY contains changed positions');
+ await click('open-regression');
+ await rm(join(profile,'splatfield-candidate.json'),{force:true});
+ await click('reg-candidate-capture');
+ await waitFor(()=>evaluate(d('regression-progress')+'.hidden && !'+d('reg-candidate-save')+'.disabled && '+d('regression-status')+'.textContent.includes("Candidate captured")'),'edited candidate',60000);
+ const editedCapture=validateCapture(await download('reg-candidate-save','splatfield-candidate.json'));
+ assert.notEqual(editedCapture.scene.fingerprint,baseline.scene.fingerprint,'geometry identity changes after edit');
+ assert.deepEqual(editedCapture.scene.cameraFrame,baseline.scene.cameraFrame);
+ await click('regression-compare');
+ await waitFor(()=>evaluate('!'+d('regression-result')+'.hidden'),'edited comparison rendered');
+ await click('regression-close');
+ await click('editor-render-tab');
+ assert.equal(await evaluate(d('render-inspector')+'.hidden'),false);
+ assert.equal(await evaluate(d('edit-inspector')+'.hidden'),true);
+ await cdp.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+ await waitFor(()=>evaluate('innerWidth===390 && document.documentElement.scrollWidth<=innerWidth && '+d('scene-canvas')+'.getBoundingClientRect().width>0'),'mobile editor fits screen');
+ await cdp.send('Emulation.clearDeviceMetricsOverride');
+ console.log('Editor smoke: actual GPU pick, source-preserving selection capture, translate, hide/undo/redo, binary PLY export, locked edited capture, responsive layout.');
  csp.push(...await evaluate('window.__smokeCSP'));
  assert.deepEqual(csp,[],'no CSP violations');
  assert.deepEqual(exceptions,[],'no unhandled page exceptions');
