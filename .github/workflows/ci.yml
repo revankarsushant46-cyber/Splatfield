@@ -34,3 +34,23 @@ jobs:
           sudo apt-get install -y libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri
       - name: Compile, link and rasterize Gaussian shaders
         run: python3 test/shader_smoke.py
+  container-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify production image
+        run: |
+          docker build -t splatfield-ci .
+          docker run -d --name splatfield-ci --read-only --cap-drop ALL --security-opt no-new-privileges -p 127.0.0.1::4174 splatfield-ci
+          trap 'docker rm -f splatfield-ci >/dev/null 2>&1 || true' EXIT
+          addr="$(docker port splatfield-ci 4174/tcp)"
+          for i in $(seq 1 20); do
+            if curl -fsS "http://$addr/healthz" >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS "http://$addr/healthz" | grep -F '"status":"ok"'
+          curl -fsS "http://$addr/" | grep -F 'id="scene-canvas"'
+          curl -fsSI "http://$addr/app.mjs" | grep -i 'Content-Security-Policy:'
+          test "$(docker exec splatfield-ci id -u)" != 0
+          docker stop -t 7 splatfield-ci
+          test "$(docker inspect --format '{{.State.ExitCode}}' splatfield-ci)" = 0
