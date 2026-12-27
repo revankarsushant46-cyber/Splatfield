@@ -129,9 +129,16 @@ try{
  await evaluate("document.fonts.ready.then(()=>true)");
  assert.equal(await evaluate("Array.from(document.fonts).some(f=>f.family.includes('Space Grotesk')&&f.status==='loaded')"),true,'bundled Space Grotesk loaded');
  assert.match(await evaluate("getComputedStyle(document.documentElement).fontFamily"),/Space Grotesk/);
+ assert.equal(await evaluate("Array.from(document.fonts).some(f=>f.family.includes('Oxanium')&&f.status==='loaded')"),true,'bundled Oxanium loaded');
+ assert.match(await evaluate("getComputedStyle(document.querySelector('.wordmark')).fontFamily"),/Oxanium/);
+ assert.match(await evaluate("getComputedStyle("+d('scene-title')+").fontFamily"),/Oxanium/);
  assert.equal(await evaluate("getComputedStyle("+d('scene-canvas')+").filter"),'none');
  assert.equal(await evaluate("getComputedStyle("+d('scene-canvas')+").opacity"),'1');
  assert.equal(await evaluate("getComputedStyle("+d('viewport')+").backgroundColor"),'rgb(213, 202, 187)');
+ assert.equal(await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()"),'#fafafa');
+ assert.equal(await evaluate("getComputedStyle(document.body).backgroundColor"),'rgb(8, 8, 8)');
+ assert.equal(await evaluate("getComputedStyle("+d('editor-edit-tab')+").backgroundColor"),'rgb(255, 255, 255)');
+ assert.equal(await evaluate("getComputedStyle("+d('editor-edit-tab')+").color"),'rgb(8, 8, 8)');
  assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"),true,'desktop glass layout fits');
  const snap=async name=>{if(process.env.SPLATFIELD_SCREENSHOTS_DIR){const shot=await cdp.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});await writeFile(join(process.env.SPLATFIELD_SCREENSHOTS_DIR,name+'.png'),Buffer.from(shot.data,'base64'));}};
  await snap('studio-desktop');
@@ -139,7 +146,7 @@ try{
  await waitFor(()=>evaluate("innerWidth===1600 && document.documentElement.scrollWidth<=innerWidth && "+d('scene-canvas')+".getBoundingClientRect().width>850"),'large studio viewport');
  await snap('studio-wide');await cdp.send('Emulation.clearDeviceMetricsOverride');
  await waitFor(()=>evaluate("innerWidth>=1000 && innerWidth<1600 && document.documentElement.scrollWidth<=innerWidth"),'desktop width restored');
- await click('editor-render-tab');await snap('studio-render');await click('editor-edit-tab');
+ await click('editor-render-tab');await waitFor(()=>evaluate("getComputedStyle("+d('editor-render-tab')+").backgroundColor==='rgb(255, 255, 255)' && getComputedStyle("+d('editor-edit-tab')+").color==='rgb(245, 245, 245)'"),'selected Render tab contrast');await snap('studio-render');await click('editor-edit-tab');
  await click('open-regression');await snap('studio-regression');await click('regression-close');
  await cdp.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
  await waitFor(()=>evaluate("innerWidth===390 && document.documentElement.scrollWidth<=innerWidth && "+d('scene-canvas')+".getBoundingClientRect().width>0"),'glass mobile layout');
