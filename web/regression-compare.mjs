@@ -48,15 +48,28 @@ export function cameraAlignment(a,b) {
   if(!a||!b)return 'unknown';
   return a.distance===b.distance&&a.target.every((v,i)=>v===b.target[i])?'matched':'different';
 }
+// Optional app-declared editor source identity. Not a signed attestation
+// and not a digest of the original PLY file or its discarded metadata.
+export function validateEditorLineage(lineage,{points,fingerprint}) {
+  record(lineage,['sourceFingerprint','sourcePoints','revision'],'scene.editorLineage');
+  if(typeof lineage.sourceFingerprint!=='string'||!/^sha256:[0-9a-f]{64}$/.test(lineage.sourceFingerprint))fail('scene.editorLineage.sourceFingerprint','expected a SHA-256 source scene fingerprint');
+  num(lineage.sourcePoints,'scene.editorLineage.sourcePoints',1,250000,true);
+  num(lineage.revision,'scene.editorLineage.revision',0,Number.MAX_SAFE_INTEGER,true);
+  if(!Number.isSafeInteger(points)||points<1||points>lineage.sourcePoints)fail('scene.editorLineage.sourcePoints','source must contain every visible point');
+  if(typeof fingerprint!=='string'||!/^sha256:[0-9a-f]{64}$/.test(fingerprint))fail('scene.fingerprint','current fingerprint required with editor lineage');
+  if(lineage.revision===0&&(fingerprint!==lineage.sourceFingerprint||points!==lineage.sourcePoints))fail('scene.editorLineage','revision zero must match the source fingerprint and point count');
+  return lineage;
+}
 export function validateCapture(capture) {
   record(capture, ['schema','renderer','scene','protocol','settings','measurements','snapshots','environment','capturedAt'], 'capture');
   if (capture.schema !== 'splatfield.capture.v1') fail('capture.schema', 'unsupported capture version');
   record(capture.renderer, ['id','version'], 'renderer');
   str(capture.renderer.id,'renderer.id',128);str(capture.renderer.version,'renderer.version',64);
-  record(capture.scene,['name','points',...(capture.scene&&Object.hasOwn(capture.scene,'fingerprint')?['fingerprint']:[]),...(capture.scene&&Object.hasOwn(capture.scene,'cameraFrame')?['cameraFrame']:[])],'scene');
+  record(capture.scene,['name','points',...(capture.scene&&Object.hasOwn(capture.scene,'fingerprint')?['fingerprint']:[]),...(capture.scene&&Object.hasOwn(capture.scene,'cameraFrame')?['cameraFrame']:[]),...(capture.scene&&Object.hasOwn(capture.scene,'editorLineage')?['editorLineage']:[])],'scene');
   if(Object.hasOwn(capture.scene,'cameraFrame'))validateCameraFrame(capture.scene.cameraFrame);
   if(Object.hasOwn(capture.scene,'fingerprint')&&(typeof capture.scene.fingerprint!=='string'||!/^sha256:[0-9a-f]{64}$/.test(capture.scene.fingerprint))) fail('scene.fingerprint','expected a SHA-256 scene attribute fingerprint');
   str(capture.scene.name,'scene.name',1024);num(capture.scene.points,'scene.points',1,MAX_POINTS,true);
+  if(Object.hasOwn(capture.scene,'editorLineage'))validateEditorLineage(capture.scene.editorLineage,capture.scene);
   record(capture.protocol,Object.keys(PROTOCOL),'protocol');
   for (const [key, expected] of Object.entries(PROTOCOL)) {
     if(Array.isArray(expected)) fixedArray(capture.protocol[key], expected, 'protocol.'+key);

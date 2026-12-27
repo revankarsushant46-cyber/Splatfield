@@ -35,7 +35,9 @@ Binary little-endian PLY is the default. The `exportEditorPly` module also suppo
 
 ## Quality evidence
 
-Capture the baseline before editing; capture the candidate after editing. Baseline camera locking ensures the concrete orbit matches. If both captures have fingerprints, an edited geometry change can be identified. The comparison protocol and gate validation are unchanged; different assets can be intentionally compared under the same framing but are not proof that a renderer alone improved. The coarse image MAE is not a perceptual metric or ground-truth reconstruction score. Required GPU timing needs complete valid coverage; actual device throughput has not been established by software-rendered CI.
+Capture Original in the separate Edit Quality workspace at full submitted density before editing, then capture Edited at the locked original camera. Each new capture can contain locally declared source fingerprint, source row count, and editor revision. The edit-specific gate requires revision zero original, changed fingerprint on a later positive revision, matching source declaration, exact camera, identical renderer/environment/settings and Gaussian mode. It rejects legacy or mismatched data rather than weakening the existing renderer gates. Two explicit image budgets (mean and worst matching-frame MAE) determine pass/fail; visible point retention and estimated scene storage are descriptive. Timing is displayed but never gated in Edit Quality, so it does not claim a speedup. Ordinary comparison and repeat-run integrity rules remain unchanged.
+
+Lineage is not an attestation: the hashes identify canonical rendered attributes, not original PLY files, and metadata may be manually fabricated. An edited source is compared only at the fixed viewport samples; the coarse image MAE is not a perceptual metric or ground-truth reconstruction score. Required GPU timing in ordinary comparisons needs complete valid coverage; actual device throughput has not been established by software-rendered CI. Decode and compare exported edit captures through `node cli/edit-quality.mjs` for a reproducible image gate.
 
 ## Limits and roadmap
 

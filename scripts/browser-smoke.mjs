@@ -1,7 +1,7 @@
 // A real Chromium/WebGL2 integration smoke, deliberately software-rendered.
 // Requires Node >=22 and local Chrome; not a hardware performance benchmark.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdtemp,readFile,writeFile,rm,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -10,6 +10,7 @@ import {fileURLToPath} from 'node:url';
 import {setTimeout as pause} from 'node:timers/promises';
 import {loadAssets,createStaticServer} from '../serve.mjs';
 import {validateCapture,compareCaptures} from '../web/regression-compare.mjs';
+import {compareEditQuality} from '../web/edit-quality.mjs';
 import {parsePly} from '../web/ply.mjs';
 import {defaultCamera,cameraPose,perspective,transformPoint} from '../web/math.mjs';
 
@@ -224,6 +225,18 @@ try{
  assert.deepEqual(selectedCapture.scene.cameraFrame,baseline.scene.cameraFrame);
  assert.equal(selectedCapture.scene.fingerprint,baseline.scene.fingerprint);
  assert.deepEqual(selectedCapture.snapshots,baseline.snapshots,'selection highlight never contaminates capture');
+
+ // Select the independent Edit Quality workspace before the edit. The
+ // original capture has locally declared revision-zero source provenance.
+ await click('reg-mode-edit');
+ await click('reg-baseline-capture');
+ await waitFor(()=>evaluate(d('regression-progress')+'.hidden && !'+d('reg-baseline-save')+'.disabled'),'edit original capture',60000);
+ const originalQuality=validateCapture(await download('reg-baseline-save','splatfield-edit-original.json'));
+ assert.equal(originalQuality.scene.editorLineage.revision,0);
+ assert.equal(originalQuality.scene.fingerprint,originalQuality.scene.editorLineage.sourceFingerprint);
+ assert.equal(originalQuality.scene.fingerprint,baseline.scene.fingerprint);
+ assert.equal(originalQuality.scene.editorLineage.sourcePoints,6);
+ assert.equal(originalQuality.settings.density,1);assert.equal(originalQuality.settings.rawPoints,false);
  await click('regression-close');
 
  await evaluate(d('edit-translate-x')+".value='0.2'");
@@ -241,14 +254,34 @@ try{
  assert.equal(edited.count,6);assert.equal(edited.trained,true);
  assert(edited.positions.some((n,i)=>Math.abs(n-original.positions[i])>.01),'edited PLY contains changed positions');
  await click('open-regression');
- await rm(join(profile,'splatfield-candidate.json'),{force:true});
+ assert.equal(await evaluate(d('reg-mode-edit')+'.getAttribute("aria-pressed")'),'true');
  await click('reg-candidate-capture');
- await waitFor(()=>evaluate(d('regression-progress')+'.hidden && !'+d('reg-candidate-save')+'.disabled && '+d('regression-status')+'.textContent.includes("Candidate captured")'),'edited candidate',60000);
- const editedCapture=validateCapture(await download('reg-candidate-save','splatfield-candidate.json'));
- assert.notEqual(editedCapture.scene.fingerprint,baseline.scene.fingerprint,'geometry identity changes after edit');
- assert.deepEqual(editedCapture.scene.cameraFrame,baseline.scene.cameraFrame);
+ await waitFor(()=>evaluate(d('regression-progress')+'.hidden && !'+d('reg-candidate-save')+'.disabled'),'edit-quality edited capture',60000);
+ const editedCapture=validateCapture(await download('reg-candidate-save','splatfield-edit-edited.json'));
+ assert.notEqual(editedCapture.scene.fingerprint,originalQuality.scene.fingerprint,'geometry identity changes after edit');
+ assert.equal(editedCapture.scene.editorLineage.sourceFingerprint,originalQuality.scene.editorLineage.sourceFingerprint);
+ assert.equal(editedCapture.scene.editorLineage.sourcePoints,originalQuality.scene.editorLineage.sourcePoints);
+ assert(editedCapture.scene.editorLineage.revision>0);
+ assert.deepEqual(editedCapture.scene.cameraFrame,originalQuality.scene.cameraFrame);
+ assert.deepEqual(editedCapture.settings,originalQuality.settings);
  await click('regression-compare');
- await waitFor(()=>evaluate('!'+d('regression-result')+'.hidden'),'edited comparison rendered');
+ await waitFor(()=>evaluate('!'+d('regression-result')+'.hidden'),'edit-specific quality comparison rendered');
+ const quality=await download('regression-json','splatfield-edit-comparison.json');
+ const expectedQuality=compareEditQuality(originalQuality,editedCapture,quality.budgets);
+ assert.deepEqual(quality,expectedQuality);
+ assert.equal(quality.schema,'splatfield.edit-quality-report.v1');
+ assert.deepEqual(quality.checks.map(c=>c.key),['imageMean','imageWorst']);
+ assert.equal(quality.metrics.points.retainedPct,100);
+ const qualityCli=fileURLToPath(new URL('../cli/edit-quality.mjs',import.meta.url));
+ const cliReport=join(profile,'edit-cli-report.json'),cliBudgets=join(profile,'edit-cli-budgets.json');
+ await writeFile(cliBudgets,JSON.stringify(quality.budgets));
+ const result=spawnSync(process.execPath,[qualityCli,join(profile,'splatfield-edit-original.json'),join(profile,'splatfield-edit-edited.json'),'--budgets',cliBudgets,'--json',cliReport],{encoding:'utf8',timeout:10000});
+ assert.equal(result.status,quality.passed?0:1,result.stderr);
+ assert.deepEqual(JSON.parse(await readFile(cliReport,'utf8')),quality);
+ // Ordinary captures remain saved in their own workspace.
+ await click('reg-mode-single');
+ assert.equal(await stateText('reg-baseline-state'),'Ready');
+ assert.equal(await stateText('reg-candidate-state'),'Ready');
  await click('regression-close');
  await click('editor-render-tab');
  assert.equal(await evaluate(d('render-inspector')+'.hidden'),false);
@@ -256,7 +289,7 @@ try{
  await cdp.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
  await waitFor(()=>evaluate('innerWidth===390 && document.documentElement.scrollWidth<=innerWidth && '+d('scene-canvas')+'.getBoundingClientRect().width>0'),'mobile editor fits screen');
  await cdp.send('Emulation.clearDeviceMetricsOverride');
- console.log('Editor smoke: actual GPU pick, source-preserving selection capture, translate, hide/undo/redo, binary PLY export, locked edited capture, responsive layout.');
+ console.log('Editor smoke: actual GPU pick, selection-free capture, translate, hide/undo/redo, binary PLY export, source-lineaged Edit Quality comparison, exact CLI/report parity, separate workspace and responsive layout.');
  csp.push(...await evaluate('window.__smokeCSP'));
  assert.deepEqual(csp,[],'no CSP violations');
  assert.deepEqual(exceptions,[],'no unhandled page exceptions');

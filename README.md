@@ -10,7 +10,7 @@
 
 Inspect the scene. Edit locally. Compare the tradeoff.
 
-[Quick start](#start) · [Editing](#editor-workstation) · [Regression workflows](#regression-lab-v042) · [Repeat-run suites](#repeat-run-regression-suites) · [Self-hosting](#self-hosting) · [Tests](#tests)
+[Quick start](#start) · [Editing](#editor-workstation) · [Edit Quality](#edit-quality-gate) · [Regression workflows](#regression-lab-capture-protocol-v1) · [Repeat-run suites](#repeat-run-regression-suites) · [Self-hosting](#self-hosting) · [Tests](#tests)
 
 </div>
 
@@ -79,7 +79,7 @@ Open http://127.0.0.1:4174. The container runs as an unprivileged user and serve
 - Recolor and set opacity, hide/show points, or delete a selection; at least one visible point remains. Undo and redo restore document data and selection with bounded sparse history. Local rendering uploads changed scene buffers once per edit, not once per animation frame.
 - Export the visible edited core as binary PLY. Hidden/deleted points are not included. Anisotropic edits export covariance as degree-zero 3DGS scale/quaternion/color/opacity. Higher-order SH, source-world registration and original authoring metadata are **not restored**. Re-import normalizes the scene bounds again; the export is a baked renderable asset, not a full editor session.
 
-**Review cycle:** capture a baseline in Regression lab, make a local edit, then capture the edited candidate using the matched baseline camera. Selection highlight is excluded from capture. A deliberately changed scene has a different fingerprint; this is an edited-asset comparison, not an isolated renderer performance claim. The existing timing, camera and suite integrity gates remain unchanged.
+**Review cycle:** capture Original in the separate **Edit Quality** workspace before touching the source, edit locally, then capture Edited at the automatically matched camera. Selection highlight is excluded from every benchmark capture. This is an explicit edited-asset quality gate, not an isolated renderer performance claim.
 
 See [editor architecture, fidelity and limits](docs/editor.md).
 
@@ -108,7 +108,26 @@ Observed FPS and frame interval use requestAnimationFrame timestamps, not a benc
 GPU storage estimate counts actual allocated RGBA32F geometry and RGBA8 color texture bytes (including row padding), plus the uploaded active index array; actual driver allocation, JavaScript heap and framebuffer costs are excluded. No API keys, telemetry uploads or remote assets.
 
 
-## Regression lab (v0.4.2)
+## Edit Quality gate
+
+This is a distinct **source-to-edited** workflow, not a relaxation of renderer regression. The browser keeps independent Original/Edited slots; it records optional editor lineage on new captures. An original must be revision zero with the initial rendered-scene fingerprint and point count. Edited must declare the same source, a later positive revision and a changed current fingerprint.
+
+1. Load an asset or procedural scene. Switch to Gaussian mode and **100% density** in the Render inspector, then choose footprint and resolution.
+2. Open Regression lab → **Edit Quality**. Capture Original before any edits.
+3. Return to the editor, select and edit; do not change footprint, resolution or density. Capture Edited; the original camera is locked.
+4. Compare. Export original/edited captures and the image-budget report.
+
+The strict gate also requires actual submitted row count to match visible point count, identical renderer/environment/timer, exact recorded camera coordinates, identical render settings, and an edited timestamp later than the original. It rejects legacy or unrelated metadata instead of guessing. Browser measurement capture still runs independently, but **timing is descriptive only** in this mode.
+
+```sh
+node cli/edit-quality.mjs original.json edited.json --json edit-report.json --html edit-report.html
+```
+
+Default mean RGB MAE limit 0.03 and worst-frame MAE limit 0.06; override one or both via `--budgets edit-budgets.json`. The report includes visible point-row retention and estimated storage delta alongside descriptive frame/CPU/GPU sample statistics. Exit 0 passes both image budgets, 1 misses an image budget, and 2 means invalid/mismatched captures or an I/O failure. Outputs must be new paths.
+
+Lineage is browser-declared metadata from SHA-256 fingerprints of the rendered core, **not signed provenance, a raw source-file hash, or proof of actual editing history**. Different current fingerprints do not imply a perceptual improvement. The 32×32 samples are coarse and can miss visible defects; manually inspect the edited scene. New versions accept old ordinary capture files; old schema validators may reject the optional editor lineage field in new files. Ordinary renderer comparison and repeated-run gates continue to use their original rules.
+
+## Regression lab (capture protocol v1)
 
 Run repeatable, local baseline/candidate captures from the **Regression lab** in the workspace. Start with your baseline renderer settings and scene, capture Baseline, close the lab, change settings (or import a spatially aligned candidate scene), reopen and capture Candidate. Export each capture as JSON to keep it or compare it on the same machine after changing the renderer. No data is uploaded.
 

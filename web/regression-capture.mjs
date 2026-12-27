@@ -1,7 +1,7 @@
-import {validateCameraFrame} from './regression-compare.mjs';
+import {validateCameraFrame,validateEditorLineage} from './regression-compare.mjs';
 // Repeatable, local browser capture. Observed measurements, never estimated FPS.
 export const PROTOCOL=Object.freeze({path:'orbit-v1',frames:60,warmup:12,width:800,height:450,snapshotSize:32,snapshotIndices:Object.freeze([0,20,40]),background:Object.freeze([213,202,187])});
-export const CAPTURE_RENDERER=Object.freeze({id:'splatfield-webgl2',version:'0.4.2'});
+export const CAPTURE_RENDERER=Object.freeze({id:'splatfield-webgl2',version:'0.5.0'});
 
 // Normalize camera framing by scene bounds, not the current interactive camera.
 // Optimized variants compare relative to their own bounding boxes; scene changes
@@ -111,11 +111,12 @@ function gpuTimer(gl,ext){
  };
 }
 
-export async function captureRegression({renderer,scene,sceneName,settings,cameraFrame,signal,onProgress=()=>{},frame=nextFrame,clock=()=>performance.now(),navigator=globalThis.navigator}){
+export async function captureRegression({renderer,scene,sceneName,settings,cameraFrame,editorLineage,signal,onProgress=()=>{},frame=nextFrame,clock=()=>performance.now(),navigator=globalThis.navigator}){
  if(!renderer?.gl||!renderer.draw)throw new Error('A live WebGL2 renderer is required to capture.');
  const gl=renderer.gl,autoFrame=sceneFrame(scene),chosen=validateCameraFrame(cameraFrame??autoFrame);
  const framing={target:[...chosen.target],distance:chosen.distance};
  checkAbort(signal);const fingerprint=await sceneFingerprint(scene);checkAbort(signal);
+ const lineage=editorLineage===undefined?null:{...validateEditorLineage(editorLineage,{points:scene.count,fingerprint})};
  const selected={density:Number(settings.density),footprint:Number(settings.footprint),scale:Number(settings.scale),rawPoints:!!settings.rawPoints};
  if(!(selected.density>=.05&&selected.density<=1&&selected.footprint>=.65&&selected.footprint<=1.65&&selected.scale>=.35&&selected.scale<=1))throw new Error('Invalid render settings.');
  let ext=null;try{ext=gl.getExtension('EXT_disjoint_timer_query_webgl2');}catch{}
@@ -150,6 +151,6 @@ export async function captureRegression({renderer,scene,sceneName,settings,camer
    onProgress('Capturing image samples (outside timing)',snapshots.length,PROTOCOL.snapshotIndices.length);
   }
   checkAbort(signal);
-  return {schema:'splatfield.capture.v1',renderer:{...CAPTURE_RENDERER},scene:{name:(String(sceneName||scene.source||'Scene').replace(/[\x00-\x1f\x7f]/g,' ').trim().slice(0,100)||'Scene'),points:scene.count,cameraFrame:framing,...(fingerprint?{fingerprint}:{})},protocol:JSON.parse(JSON.stringify(PROTOCOL)),settings:selected,measurements,snapshots,environment,capturedAt:new Date().toISOString()};
+  return {schema:'splatfield.capture.v1',renderer:{...CAPTURE_RENDERER},scene:{name:(String(sceneName||scene.source||'Scene').replace(/[\x00-\x1f\x7f]/g,' ').trim().slice(0,100)||'Scene'),points:scene.count,cameraFrame:framing,...(fingerprint?{fingerprint}:{}),...(lineage?{editorLineage:lineage}:{})},protocol:JSON.parse(JSON.stringify(PROTOCOL)),settings:selected,measurements,snapshots,environment,capturedAt:new Date().toISOString()};
  }finally{timer.dispose();}
 }

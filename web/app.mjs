@@ -2,13 +2,13 @@ import {buildAtriumScene} from './scene.mjs';
 import {defaultCamera,orbit,pan,zoom,clamp,cameraPose} from './math.mjs';
 import {SplatRenderer} from './renderer.mjs';
 import {parsePly,MAX_PLY_BYTES} from './ply.mjs';
-import {captureRegression} from './regression-capture.mjs';
+import {captureRegression,sceneFingerprint} from './regression-capture.mjs';
 import {setupRegressionLab} from './regression-ui.mjs';
 import {SceneEditor} from './editor.mjs';
 import {setupEditorUI} from './editor-ui.mjs';
 const $=id=>document.getElementById(id);
 const smallScreen=matchMedia('(max-width: 560px)').matches;
-const state={scene:null,renderer:null,camera:defaultCamera(),density:smallScreen?.27:.39,footprint:1.15,scale:smallScreen?.60:.85,quality:smallScreen?'eco':'balanced',rawPoints:false,auto:false,overlay:true,frame:0,loadTicket:0,failed:false,lastTime:0,fps:0,interval:0,cpu:0,samples:[],lastStats:0,active:false,pointers:new Map(),capturing:false};
+const state={scene:null,editor:null,sourceFingerprint:null,renderer:null,camera:defaultCamera(),density:smallScreen?.27:.39,footprint:1.15,scale:smallScreen?.60:.85,quality:smallScreen?'eco':'balanced',rawPoints:false,auto:false,overlay:true,frame:0,loadTicket:0,failed:false,lastTime:0,fps:0,interval:0,cpu:0,samples:[],lastStats:0,active:false,pointers:new Map(),capturing:false};
 const canvas=$('scene-canvas'),qualityScales={eco:.60,balanced:.85,native:1};
 let noticeTimer,regression=null,editorUI=null;
 const fmt=n=>Number.isFinite(n)?Math.round(n).toLocaleString('en-US'):'—';
@@ -40,7 +40,7 @@ function installScene(scene,name,synthetic=true){
  const density=!synthetic&&scene.count<=1000?1:state.density;
  const nextEditor=new SceneEditor(scene),snapshot=nextEditor.snapshot();
  state.renderer?.setScene(snapshot.scene,density,snapshot.ids);
- state.density=density;state.scene=snapshot.scene;state.failed=false;resetView();
+ state.density=density;state.scene=snapshot.scene;state.editor=nextEditor;state.sourceFingerprint=sceneFingerprint(snapshot.scene).catch(()=>null);state.failed=false;resetView();
  $('scene-title').textContent=name;
  $('scene-subtitle').textContent=synthetic?'Original synthetic architecture · '+fmt(scene.count)+' isotropic Gaussians':scene.trained?'Imported oriented 3D Gaussians · DC color only':'Imported XYZ/RGB points · isotropic Gaussians';
  $('source-name').textContent=name;
@@ -138,7 +138,9 @@ async function captureCurrent(signal,onProgress,cameraFrame){
  state.capturing=true;cancelAnimationFrame(state.frame);state.frame=0;state.active=false;state.pointers.clear();
  setInteractive(false);
  try{
-  return await captureRegression({renderer:state.renderer,scene:state.scene,sceneName:$('scene-title').textContent,settings:{density:state.density,footprint:state.footprint,scale:state.scale,rawPoints:state.rawPoints},cameraFrame,signal,onProgress});
+  const doc=state.editor,sourceFingerprint=await state.sourceFingerprint;
+  const editorLineage=sourceFingerprint&&doc?{sourceFingerprint,sourcePoints:doc.stats().total,revision:doc.revision}:undefined;
+  return await captureRegression({renderer:state.renderer,scene:state.scene,sceneName:$('scene-title').textContent,editorLineage,settings:{density:state.density,footprint:state.footprint,scale:state.scale,rawPoints:state.rawPoints},cameraFrame,signal,onProgress});
  } finally {
   state.capturing=false;resetStats();syncControls();setInteractive(!!state.renderer&&!state.failed);startLoop();
  }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PROTOCOL,sceneFrame,orbitPose,downsampleRGBA,captureRegression,nextFrame } from '../web/regression-capture.mjs';
+import { PROTOCOL,sceneFrame,orbitPose,downsampleRGBA,captureRegression,nextFrame,sceneFingerprint } from '../web/regression-capture.mjs';
 import { validateCapture } from '../web/regression-compare.mjs';
 const scene={count:2,positions:new Float32Array([-2,-1,0,2,1,0]),radii:new Float32Array([.2,.2]),colors:new Uint8Array(8).fill(255),source:'Synthetic test fixture'};
 const settings={density:.5,footprint:1.15,scale:.85,rawPoints:false};
@@ -74,4 +74,17 @@ test('capture cancellation discards measurements before reading images',async()=
  const frame=async()=>{if(++frames===20)controller.abort();return frames*16;};
  await assert.rejects(captureRegression({renderer:mock.renderer,scene,settings,frame,clock:mock.clock,signal:controller.signal}),/cancelled/);
  assert.equal(mock.stats().readbacks,0);assert.equal(mock.stats().queries,mock.stats().deletions);
+});
+
+test('live capture carries validated local editor lineage and rejects inconsistent revision-zero identity',async()=>{
+ const sourceFingerprint=await sceneFingerprint(scene);
+ assert.match(sourceFingerprint,/^sha256:[a-f0-9]{64}$/);
+ const mock=mockCapture(),editorLineage={sourceFingerprint,sourcePoints:scene.count,revision:0};
+ const original=await captureRegression({renderer:mock.renderer,scene,settings,editorLineage,frame:mock.frame,clock:mock.clock});
+ assert.deepEqual(original.scene.editorLineage,editorLineage);assert.equal(original.scene.fingerprint,sourceFingerprint);
+ const changed={...scene,positions:new Float32Array(scene.positions)};changed.positions[0]+=.1;
+ const bad=mockCapture();await assert.rejects(captureRegression({renderer:bad.renderer,scene:changed,settings,editorLineage,frame:bad.frame,clock:bad.clock}),/revision zero/);
+ assert.equal(bad.draws.length,0);
+ const edit=mockCapture(),candidate=await captureRegression({renderer:edit.renderer,scene:changed,settings,editorLineage:{...editorLineage,revision:1},frame:edit.frame,clock:edit.clock});
+ assert.notEqual(candidate.scene.fingerprint,sourceFingerprint);assert.equal(candidate.scene.editorLineage.sourceFingerprint,sourceFingerprint);validateCapture(candidate);
 });
