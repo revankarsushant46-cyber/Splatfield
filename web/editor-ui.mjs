@@ -1,4 +1,5 @@
 import {exportEditorPly} from './editor-export.mjs';
+import {exportEditorProject} from './editor-project.mjs';
 import {cameraPose} from './math.mjs';
 
 const $=id=>document.getElementById(id);
@@ -18,9 +19,32 @@ function vector(type){
  });
 }
 export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,applyScene,notice}){
- let editor=null,enabled=false,tool='orbit',gesture=null,savedRevision=0,undoLabels=[],redoLabels=[],sourceName='Scene';
+ let editor=null,enabled=false,tool='orbit',gesture=null,savedRevision=0,savedSelection=new Uint32Array(),undoLabels=[],redoLabels=[],sourceName='Scene',sourceSynthetic=false,saveState='new',historyBase='Scene loaded',pendingSave=null;
  const tools=[...document.querySelectorAll('.tool-button[data-tool]')];
- function dirty(){return !!editor&&editor.stats().revision!==savedRevision;}
+ function sameSelection(a,b){return a.length===b.length&&a.every((id,i)=>id===b[i]);}
+ function dirty(selection=editor?.selection(),stats=editor?.stats()){
+  return !!editor&&(stats.revision!==savedRevision||!sameSelection(selection,savedSelection));
+ }
+ function reflectSaveState(changed){
+  const el=$('editor-save-status');
+  let state='empty',message='No project loaded.';
+  if(editor){
+   if(pendingSave?.editor===editor){state='saving';message='Preparing project download…';}
+   else if(changed){state='dirty';message='Unsaved project changes.';}
+   else if(saveState==='opened'){state='opened';message='Project opened from local file.';}
+   else if(saveState==='saved'){state='saved';message='Project download started.';}
+   else{state='new';message='Not yet saved as a project.';}
+  }
+  if(el.textContent!==message)el.textContent=message;
+  el.dataset.state=state;
+ }
+ function filenameBase(name){return name.replace(/\.(ply|splatproject)$/i,'').replace(/[^a-z0-9_.-]+/gi,'-').slice(0,80).replace(/^[.-]+|[.-]+$/g,'')||'scene';}
+ function downloadBytes(bytes,name){
+  const blob=new Blob([bytes],{type:'application/octet-stream'}),url=URL.createObjectURL(blob),a=document.createElement('a');
+  a.href=url;a.download=name;a.hidden=true;
+  try{document.body.append(a);a.click();}
+  finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+ }
  function clearGesture(){
   gesture=null;$('editor-marquee').hidden=true;$('editor-move-line').setAttribute('d','');
  }
@@ -38,9 +62,9 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
   redoLabels=redoLabels.slice(0,stats.redoDepth);
   const rows=[];
   const prior=undoLabels.slice(-6);
-  if(!prior.length)rows.push({text:'Scene loaded',current:true});
+  if(!prior.length)rows.push({text:historyBase,current:true});
   else {
-   if(undoLabels.length<=6)rows.push({text:'Scene loaded'});
+   if(undoLabels.length<=6)rows.push({text:historyBase});
    prior.forEach((text,i)=>rows.push({text,current:i===prior.length-1}));
   }
   for(const text of redoLabels.slice(0,3))rows.push({text,future:true});
@@ -49,11 +73,14 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
   $('editor-history').replaceChildren(fragment);
  }
  function refresh(){
-  const s=editor?.stats();
+  const s=editor?.stats(),selection=editor?.selection(),changed=dirty(selection,s);
   for(const key of ['visible','selected','hidden','deleted'])$('editor-'+key).textContent=number(s?.[key]);
-  $('editor-dirty').hidden=!dirty();
+  $('editor-dirty').hidden=!changed;reflectSaveState(changed);
   const ready=enabled&&!!s,selected=ready&&s.selected>0;
   $('editor-export').disabled=!ready;
+  $('editor-save-project').disabled=!ready||!!pendingSave;
+  // Don't begin a performance capture while async project encoding/hashing is pending.
+  $('open-regression').disabled=!!pendingSave;
   $('editor-select-all').disabled=!ready||s.selected===s.visible;
   $('editor-clear-selection').disabled=!selected;
   $('editor-transform').disabled=!selected;
@@ -66,7 +93,7 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
   if(!selected&&tool==='move')setTool('orbit');
   $('editor-selection-hint').textContent=!ready?'A ready WebGL2 scene is required.':selected?number(s.selected)+' splats selected. Shift adds, Alt removes.':'Choose Select or Box in the viewport to isolate splats.';
   $('transform-help').textContent=selected?'Relative translation; rotation and scaling use the selection centroid.':'Select splats in the viewport to edit their position, orientation and size.';
-  if(s){renderHistory(s);getRenderer()?.setSelection(editor.selection());}
+  if(s){renderHistory(s);getRenderer()?.setSelection(selection);}
  }
  function select(ids,mode='replace'){
   if(!enabled||!editor)return;
@@ -96,11 +123,25 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
   if(!enabled||!editor)return;
   try{
    const bytes=exportEditorPly(editor,{format:'binary'});
-   const blob=new Blob([bytes],{type:'application/octet-stream'}),url=URL.createObjectURL(blob);
-   const button=document.createElement('a');button.href=url;button.download=(sourceName.replace(/\.ply$/i,'').replace(/[^a-z0-9_.-]+/gi,'-').slice(0,80)||'scene')+'-edited.ply';button.hidden=true;
-   document.body.append(button);button.click();button.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
-   savedRevision=editor.stats().revision;refresh();notice('Edited PLY download started. Visible splats only.');
+   downloadBytes(bytes,filenameBase(sourceName)+'-edited.ply');
+   notice('Edited PLY download started. Visible splats only; native project save state unchanged.');
   }catch(error){notice(error.message||'PLY export failed.',true);}
+ }
+ async function saveProject(){
+  if(!enabled||!editor||pendingSave)return;
+  // Capture the revision and selection before encoding. A subsequent edit or
+  // project switch must never be declared saved by this earlier download.
+  const request={editor,name:sourceName,synthetic:sourceSynthetic,revision:editor.stats().revision,selection:Uint32Array.from(editor.selection())};
+  pendingSave=request;refresh();
+  try{
+   const bytes=await exportEditorProject(request.editor,{name:request.name,synthetic:request.synthetic});
+   downloadBytes(bytes,filenameBase(request.name)+'.splatproject');
+   if(editor===request.editor){
+    savedRevision=request.revision;savedSelection=request.selection;saveState='saved';
+    notice(dirty()?'Project download started. Newer changes remain unsaved.':'Project download started. Keep the .splatproject file to reopen later.');
+   }else notice('Project download started for '+request.name+'.');
+  }catch(error){notice(error.message||'Could not save the native project.',true);}
+  finally{if(pendingSave===request)pendingSave=null;refresh();}
  }
  function setPanel(editing){
   $('edit-inspector').hidden=!editing;$('render-inspector').hidden=editing;
@@ -111,6 +152,7 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
  $('editor-select-all').addEventListener('click',()=>editor&&select(editor.snapshot().ids));
  $('editor-clear-selection').addEventListener('click',()=>select(new Uint32Array()));
  $('editor-export').addEventListener('click',exportScene);
+ $('editor-save-project').addEventListener('click',saveProject);
  $('editor-undo').addEventListener('click',()=>history('undo'));$('editor-redo').addEventListener('click',()=>history('redo'));
  $('editor-hide').addEventListener('click',()=>edit('Hide selection',e=>e.hide()));
  $('editor-show-all').addEventListener('click',()=>edit('Show hidden splats',e=>e.showAll()));
@@ -128,8 +170,10 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
  $('edit-opacity').addEventListener('input',()=>{$('editor-opacity-value').textContent=Math.round(Number($('edit-opacity').value)/255*100)+'%';});
  $('edit-set-opacity').addEventListener('click',()=>edit('Set opacity '+$('editor-opacity-value').textContent,e=>e.setOpacity(Number($('edit-opacity').value))));
  document.addEventListener('keydown',e=>{
-  if(!enabled||!editor||$('regression-dialog').open||e.defaultPrevented||e.target.closest?.('input,textarea,select,[contenteditable="true"]'))return;
+  if(!enabled||!editor||$('regression-dialog').open||e.defaultPrevented)return;
   const key=e.key.toLowerCase(),command=e.ctrlKey||e.metaKey;
+  if(command&&key==='s'){e.preventDefault();if(!e.repeat)saveProject();return;}
+  if(e.target.closest?.('input,textarea,select,[contenteditable="true"]'))return;
   if(command&&key==='z'){e.preventDefault();history(e.shiftKey?'redo':'undo');}
   else if(command&&key==='y'){e.preventDefault();history('redo');}
   else if(command&&key==='a'&&document.activeElement===canvas){e.preventDefault();select(editor.snapshot().ids);}
@@ -184,9 +228,10 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
   return true;
  }
  return {
-  attach(next,name,synthetic){editor=next;sourceName=name;savedRevision=editor.stats().revision;undoLabels=[];redoLabels=[];$('editor-source-name').textContent=name;$('editor-source-name').title=name;$('editor-scene-kind').textContent=synthetic?'Procedural splats':'Imported PLY';setTool('orbit');refresh();},
+  attach(next,name,synthetic,{openedProject=false}={}){editor=next;sourceName=name;sourceSynthetic=synthetic;savedRevision=editor.stats().revision;savedSelection=Uint32Array.from(editor.selection());saveState=openedProject?'opened':'new';historyBase=openedProject?'Project opened':'Scene loaded';undoLabels=[];redoLabels=[];$('editor-source-name').textContent=name;$('editor-source-name').title=name;$('editor-scene-kind').textContent=openedProject?'Native project':synthetic?'Procedural splats':'Imported PLY';setTool('orbit');refresh();},
   setEnabled(value){enabled=value;if(!value)clearGesture();refresh();},
-  canReplace(){return !dirty()||window.confirm('Discard unsaved edits and load another scene? Export an edited PLY first if you want to keep them.');},
+  canReplace(){return !dirty()||window.confirm('Discard unsaved project changes and load another scene? Save the native project first if you want to keep them.');},
+  isSaving(){return !!pendingSave;},
   begin,move,end,refresh
  };
 }
