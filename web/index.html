@@ -69,7 +69,7 @@
 
 <dialog id="regression-dialog" class="regression-dialog" aria-labelledby="regression-title">
  <header class="regression-head">
-  <div><h2 id="regression-title">Regression lab</h2><p>Record the same orbit and compare actual rendering measurements.</p></div>
+  <div><h2 id="regression-title">Regression lab</h2><p id="regression-subtitle">Record the same orbit and compare actual rendering measurements.</p></div>
   <button class="button secondary" id="regression-close" aria-label="Close regression lab">Back to studio</button>
  </header>
  <div class="regression-body">
@@ -77,7 +77,16 @@
    <div><strong>Orbit v1</strong><p>12 warm-up frames · 60 measured frames · 3 separate image samples</p></div>
    <div class="reg-protocol-meta"><span>800 × 450 logical pixels</span><span>32 × 32 image samples</span></div>
   </div>
-  <div class="reg-mode-row"><div role="group" aria-label="Comparison mode" class="reg-mode"><button class="button secondary" id="reg-mode-single" aria-pressed="true">Single capture</button><button class="button secondary" id="reg-mode-suite" aria-pressed="false">Repeated suite</button></div><label id="reg-run-count-label" hidden>Runs per variant <input id="reg-run-count" type="number" min="3" max="9" step="1" value="3" required></label></div>
+  <div class="reg-mode-row"><div role="group" aria-label="Comparison mode" class="reg-mode"><button class="button secondary" id="reg-mode-single" aria-pressed="true">Single capture</button><button class="button secondary" id="reg-mode-suite" aria-pressed="false">Repeated suite</button><button class="button secondary" id="reg-mode-edit" aria-pressed="false">Edit quality</button></div><label id="reg-run-count-label" hidden>Runs per variant <input id="reg-run-count" type="number" min="3" max="9" step="1" value="3" required></label></div>
+  <div class="edit-quality-guide" id="reg-edit-guide" hidden>
+   <div class="edit-quality-heading"><strong>Measure the effect of a scene edit.</strong><span class="small-tag">Visual gate</span></div>
+   <ol class="edit-quality-steps">
+    <li><strong>Capture original</strong><p>Start from a freshly loaded scene. In Render, choose Gaussian and 100% density, then capture.</p></li>
+    <li><strong>Edit in studio</strong><p>Return to the editor, change the scene, and keep the original footprint and resolution settings.</p></li>
+    <li><strong>Check quality</strong><p>Capture the edited scene at the locked camera. Compare visible-point retention and sampled-image error.</p></li>
+   </ol>
+   <p>Imported captures carry self-reported scene lineage, not an independently signed record of edits. Timing and storage are descriptive; only image-error limits determine the quality verdict.</p>
+  </div>
   <label class="regression-context" id="reg-lock-camera-label"><input type="checkbox" id="reg-lock-camera" checked disabled> Match baseline camera for candidate captures (renderer scene coordinates)</label>
   <p id="reg-camera-context" class="regression-context" aria-live="polite">Capture a baseline first to lock its camera.</p>
   <p id="regression-context" class="regression-context">Live renderer status will appear here.</p>
@@ -87,13 +96,17 @@
   </div>
   <div class="regression-running"><p id="regression-status" role="status" aria-live="polite">No measurements recorded. Start with a baseline.</p><progress id="regression-progress" hidden aria-label="Capture progress" max="60" value="0"></progress><button class="button secondary" id="regression-cancel" hidden>Cancel capture</button></div>
   <section class="regression-budgets" aria-labelledby="budget-title">
-   <div class="reg-section-head"><div><h3 id="budget-title">Regression budgets</h3><p>Maximum allowed increase vs. baseline. A blank GPU threshold is optional.</p></div><button class="button primary" id="regression-compare" disabled>Compare captures</button></div>
-   <div class="reg-budget-grid">
+   <div class="reg-section-head"><div><h3 id="budget-title">Regression budgets</h3><p id="reg-budget-copy">Maximum allowed increase vs. baseline. A blank GPU threshold is optional.</p></div><button class="button primary" id="regression-compare" disabled>Compare captures</button></div>
+   <div class="reg-budget-grid" id="reg-performance-budgets">
     <label for="reg-budget-frame">Frame p95 (%)<input type="number" id="reg-budget-frame" min="0" max="10000" step=".1" required></label>
     <label for="reg-budget-cpu">CPU p95 (%)<input type="number" id="reg-budget-cpu" min="0" max="10000" step=".1" required></label>
     <label for="reg-budget-storage">Storage (%)<input type="number" id="reg-budget-storage" min="0" max="10000" step=".1" required></label>
     <label for="reg-budget-image">Image MAE (0–1)<input type="number" id="reg-budget-image" min="0" max="1" step=".001" required></label>
     <label for="reg-budget-gpu">GPU p95 (%)<input type="number" id="reg-budget-gpu" min="0" max="10000" step=".1" placeholder="Optional"></label>
+   </div>
+   <div class="reg-budget-grid reg-edit-budgets" id="reg-edit-budgets" hidden>
+    <label for="reg-edit-budget-image">Mean image MAE (0–1)<input type="number" id="reg-edit-budget-image" min="0" max="1" step=".001" required></label>
+    <label for="reg-edit-budget-worst">Worst frame MAE (0–1)<input type="number" id="reg-edit-budget-worst" min="0" max="1" step=".001" required></label>
    </div>
    <div class="reg-budget-grid reg-suite-budgets" id="reg-suite-budgets" hidden>
     <label for="reg-budget-frame-spread">Frame p95 spread (%)<input type="number" id="reg-budget-frame-spread" min="0" max="10000" step=".1" required></label>
@@ -104,11 +117,12 @@
   </section>
   <section id="regression-result" hidden aria-labelledby="regression-result-title" class="regression-result">
    <div class="reg-section-head"><div><h3 id="regression-result-title">Comparison report</h3><div class="reg-verdict" id="regression-verdict"></div></div><div class="reg-report-actions"><button class="button secondary" id="regression-json">Export JSON</button><button class="button secondary" id="regression-html">Export HTML</button><button class="text-button" id="regression-budgets">Save budgets JSON</button></div></div>
+   <div class="edit-quality-summary" id="reg-edit-summary" hidden><div><span>Visible points retained</span><strong id="reg-edit-retention">—</strong></div><div><span>Mean sampled image error</span><strong id="reg-edit-mean">—</strong></div><div><span>Worst sampled frame error</span><strong id="reg-edit-worst">—</strong></div></div>
    <ul id="regression-checks" class="reg-check-list" aria-label="Budget checks"></ul>
-   <div class="reg-table-wrap"><table class="reg-table"><caption class="visually-hidden">Measured baseline and candidate data</caption><thead><tr><th scope="col">Measurement</th><th scope="col">Baseline</th><th scope="col">Candidate</th><th scope="col">Change</th></tr></thead><tbody id="regression-results-body"></tbody></table></div>
+   <div class="reg-table-wrap"><table class="reg-table"><caption class="visually-hidden">Measured baseline and candidate data</caption><thead><tr><th scope="col">Measurement</th><th scope="col" id="reg-table-baseline">Baseline</th><th scope="col" id="reg-table-candidate">Candidate</th><th scope="col" id="reg-table-change">Change</th></tr></thead><tbody id="regression-results-body"></tbody></table></div>
    <div class="reg-image-heading"><h3>Matching camera samples</h3><p id="regression-image-note"></p></div><div id="regression-snapshots" class="reg-snapshots"></div><ul id="regression-warnings" class="reg-warnings" hidden></ul>
   </section>
-  <p class="regression-footnote">The orbit is normalized to scene bounds; compare the same asset (or an optimized variant) on the same browser and GPU, at the same scale when evaluating visual fidelity. Frame intervals include browser/compositor scheduling; CPU submission is not GPU execution time. GPU timing uses available asynchronous timer queries only. Storage is a texture and index estimate, not total VRAM. Image samples measure coarse color differences, not perceptual quality. Nothing leaves this browser unless you export it.</p>
+  <p class="regression-footnote" id="regression-footnote">The orbit is normalized to scene bounds; compare the same asset (or an optimized variant) on the same browser and GPU, at the same scale when evaluating visual fidelity. Frame intervals include browser/compositor scheduling; CPU submission is not GPU execution time. GPU timing uses available asynchronous timer queries only. Storage is a texture and index estimate, not total VRAM. Image samples measure coarse color differences, not perceptual quality. Nothing leaves this browser unless you export it.</p>
  </div>
 </dialog>
 <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
