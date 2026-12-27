@@ -87,7 +87,7 @@ See [editor architecture, native format and fidelity limits](docs/editor.md).
 
 ## Studio presentation
 
-The Twilight Glass workstation uses locally bundled Space Grotesk (SIL Open Font License 1.1, see `web/space-grotesk-OFL.txt`) and original inline vector instrument symbols. Glass is restricted to surrounding static interface surfaces; the canvas and recorded comparison buffers retain their neutral background and renderer protocol. No font CDN or external UI assets. Reduced-motion and reduced-transparency preferences are respected.
+The Obsidian Studio workstation uses locally bundled Space Grotesk (SIL Open Font License 1.1, see `web/space-grotesk-OFL.txt`) and original inline vector instrument symbols. Black optical glass is restricted to selected controls and stationary interface chrome; the canvas and recorded comparison buffers retain their neutral background and renderer protocol. No font CDN or external UI assets. Reduced-motion and reduced-transparency preferences are respected.
 
 ## Controls
 
