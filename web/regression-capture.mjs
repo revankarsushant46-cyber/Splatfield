@@ -113,6 +113,7 @@ function gpuTimer(gl,ext){
 
 export async function captureRegression({renderer,scene,sceneName,settings,cameraFrame,editorLineage,signal,onProgress=()=>{},frame=nextFrame,clock=()=>performance.now(),navigator=globalThis.navigator}){
  if(!renderer?.gl||!renderer.draw)throw new Error('A live WebGL2 renderer is required to capture.');
+ if(renderer.scene!==undefined&&renderer.scene!==scene)throw new Error('Capture scene does not match the installed renderer scene.');
  const gl=renderer.gl,autoFrame=sceneFrame(scene),chosen=validateCameraFrame(cameraFrame??autoFrame);
  const framing={target:[...chosen.target],distance:chosen.distance};
  checkAbort(signal);const fingerprint=await sceneFingerprint(scene);checkAbort(signal);

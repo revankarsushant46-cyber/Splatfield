@@ -5,6 +5,7 @@ import {parsePly,MAX_PLY_BYTES} from './ply.mjs';
 import {captureRegression,sceneFingerprint} from './regression-capture.mjs';
 import {setupRegressionLab} from './regression-ui.mjs';
 import {SceneEditor} from './editor.mjs';
+import {importEditorProject,MAX_PROJECT_BYTES} from './editor-project.mjs';
 import {setupEditorUI} from './editor-ui.mjs';
 const $=id=>document.getElementById(id);
 const smallScreen=matchMedia('(max-width: 560px)').matches;
@@ -15,7 +16,7 @@ const fmt=n=>Number.isFinite(n)?Math.round(n).toLocaleString('en-US'):'—';
 const byte=(n)=>Number.isFinite(n)?(n/(1024*1024)).toFixed(2)+' MiB':'—';
 function notice(message,error=false){clearTimeout(noticeTimer);const el=$('notice');el.textContent=message;el.hidden=false;el.classList.toggle('error',error);if(!error)noticeTimer=setTimeout(()=>{el.hidden=true;},4500);}
 function setGpu(text,error=false){$('gpu-state').lastChild.textContent=' '+text;$('gpu-state').classList.toggle('error',error);}
-function setInteractive(enabled){$('import-ply').disabled=!enabled;$('load-scene').disabled=!enabled;for(const id of ['density','footprint','orbit-toggle','overlay-toggle','reset-camera'])$(id).disabled=!enabled;for(const b of document.querySelectorAll('#quality button,#mode button'))b.disabled=!enabled;editorUI?.setEnabled(enabled);regression?.refresh();}
+function setInteractive(enabled){$('import-ply').disabled=!enabled;$('import-project').disabled=!enabled;$('load-scene').disabled=!enabled;for(const id of ['density','footprint','orbit-toggle','overlay-toggle','reset-camera'])$(id).disabled=!enabled;for(const b of document.querySelectorAll('#quality button,#mode button'))b.disabled=!enabled;editorUI?.setEnabled(enabled);regression?.refresh();}
 function resetStats(){state.lastTime=0;state.fps=state.interval=state.cpu=0;state.samples=[];state.lastStats=0;$('fps-line').setAttribute('points','');}
 function fail(message,title='WebGL2 unavailable'){
  regression?.cancel();state.failed=true;state.auto=false;$('orbit-toggle').setAttribute('aria-pressed','false');cancelAnimationFrame(state.frame);state.frame=0;state.active=false;setInteractive(false);
@@ -37,18 +38,24 @@ function resetView(){
  if(state.scene?.format){state.camera.target=[0,0,0];state.camera.distance=10.6;}
 }
 function installScene(scene,name,synthetic=true){
- const density=!synthetic&&scene.count<=1000?1:state.density;
- const nextEditor=new SceneEditor(scene),snapshot=nextEditor.snapshot();
- state.renderer?.setScene(snapshot.scene,density,snapshot.ids);
- state.density=density;state.scene=snapshot.scene;state.editor=nextEditor;state.sourceFingerprint=sceneFingerprint(snapshot.scene).catch(()=>null);state.failed=false;resetView();
+ installEditor(new SceneEditor(scene),name,synthetic);
+}
+function installEditor(nextEditor,name,synthetic=true,{openedProject=false}={}){
+ const snapshot=nextEditor.snapshot(),scene=snapshot.scene,density=scene.count<=1000?1:state.density;
+ // Renderer installation is transactional with respect to its old textures.
+ // Do not replace the active document until the new visible scene is uploaded.
+ state.renderer?.setScene(scene,density,snapshot.ids);
+ state.density=density;state.scene=scene;state.editor=nextEditor;
+ state.sourceFingerprint=sceneFingerprint(nextEditor.sourceSnapshot()).catch(()=>null);
+ state.failed=false;resetView();
  $('scene-title').textContent=name;
- $('scene-subtitle').textContent=synthetic?'Original synthetic architecture · '+fmt(scene.count)+' isotropic Gaussians':scene.trained?'Imported oriented 3D Gaussians · DC color only':'Imported XYZ/RGB points · isotropic Gaussians';
+ $('scene-subtitle').textContent=openedProject?'Native project · '+fmt(scene.count)+' visible of '+fmt(nextEditor.stats().total)+' source rows':synthetic?'Original synthetic architecture · '+fmt(scene.count)+' isotropic Gaussians':scene.trained?'Imported oriented 3D Gaussians · DC color only':'Imported XYZ/RGB points · isotropic Gaussians';
  $('source-name').textContent=name;
- document.querySelector('.source-thumb').hidden=!synthetic;
- $('source-type').textContent=synthetic?'Procedural architecture':scene.trained?'Local 3DGS PLY · DC color':scene.format==='ascii'?'Local ASCII PLY':'Local binary PLY';
+ document.querySelector('.source-thumb').hidden=!synthetic||openedProject;
+ $('source-type').textContent=openedProject?'Local Splatfield project':synthetic?'Procedural architecture':scene.trained?'Local 3DGS PLY · DC color':scene.format==='ascii'?'Local ASCII PLY':'Local binary PLY';
  $('source-count').textContent=fmt(scene.count)+' points · '+byte(scene.positions.byteLength+scene.colors.byteLength+scene.radii.byteLength+(scene.covariance?.byteLength||0))+' attributes';$('total-points').textContent=fmt(scene.count);
- $('scene-watermark').textContent=synthetic?'ORIGINAL SYNTHETIC SCENE / ATRIUM':scene.trained?'LOCAL 3DGS CORE / DC COLOR':'LOCAL POINT CLOUD / PLY';
- $('loading').hidden=true;$('fallback').hidden=true;resetStats();syncControls();editorUI?.attach(nextEditor,name,synthetic);setInteractive(!!state.renderer);
+ $('scene-watermark').textContent=openedProject?'LOCAL SPLATFIELD PROJECT':synthetic?'ORIGINAL SYNTHETIC SCENE / ATRIUM':scene.trained?'LOCAL 3DGS CORE / DC COLOR':'LOCAL POINT CLOUD / PLY';
+ $('loading').hidden=true;$('fallback').hidden=true;resetStats();syncControls();editorUI?.attach(nextEditor,name,synthetic,{openedProject});setInteractive(!!state.renderer);
 }
 function currentDrawOptions(){
  return {scale:state.scale,footprint:state.footprint*(state.scene?.trained?1:Math.pow(1/state.density,.29)),rawPoints:state.rawPoints,dpr:devicePixelRatio||1};
@@ -100,6 +107,20 @@ async function importPly(file){
  catch(e){if(ticket===state.loadTicket)notice(e.message||'Invalid PLY.',true);}
  finally{if(ticket===state.loadTicket){$('loading').hidden=true;$('import-ply').value='';setInteractive(!!state.renderer&&!state.failed);}}
 }
+async function importProject(file){
+ if(!file)return;
+ if(file.size>MAX_PROJECT_BYTES){notice('Choose a Splatfield project under 32 MiB.',true);$('import-project').value='';return;}
+ if(!state.renderer){notice('Reopening a project requires WebGL2.',true);$('import-project').value='';return;}
+ const ticket=++state.loadTicket;$('loading').hidden=false;setInteractive(false);
+ try{
+  const decoded=await importEditorProject(await file.arrayBuffer());
+  if(ticket!==state.loadTicket||!editorUI?.canReplace())return;
+  installEditor(decoded.editor,decoded.name,decoded.synthetic,{openedProject:true});startLoop();
+  notice('Project opened. Source, edits, visibility and selection restored; undo history starts empty.');
+ }catch(error){if(ticket===state.loadTicket)notice(error.message||'Invalid native project.',true);}
+ finally{if(ticket===state.loadTicket){$('loading').hidden=true;$('import-project').value='';setInteractive(!!state.renderer&&!state.failed);}}
+}
+$('import-project').addEventListener('change',()=>importProject($('import-project').files?.[0]));
 $('import-ply').addEventListener('change',()=>importPly($('import-ply').files?.[0]));
 $('load-scene').addEventListener('click',()=>{if(state.renderer&&editorUI?.canReplace())loadAtrium();else if(!state.renderer)notice('Atrium static reference is already shown.',true);});
 $('density').addEventListener('input',e=>{state.density=Number(e.target.value)/100;state.renderer?.setDensity(state.density);syncControls();});
@@ -132,7 +153,7 @@ canvas.addEventListener('keydown',e=>{
 });
 canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();fail('The browser lost the GPU context. Reload the page to initialize the renderer again.','GPU context lost');});
 document.addEventListener('visibilitychange',()=>{if(document.hidden){regression?.cancel();cancelAnimationFrame(state.frame);state.frame=0;state.active=false;}else startLoop();});
-function canCapture(){return !!state.scene&&!!state.renderer&&!state.failed&&$('loading').hidden&&!document.hidden;}
+function canCapture(){return !!state.scene&&!!state.renderer&&!state.failed&&$('loading').hidden&&!document.hidden&&!editorUI?.isSaving();}
 async function captureCurrent(signal,onProgress,cameraFrame){
  if(!canCapture()||state.capturing)throw new Error('A ready, visible GPU renderer is required to capture.');
  state.capturing=true;cancelAnimationFrame(state.frame);state.frame=0;state.active=false;state.pointers.clear();

@@ -77,11 +77,11 @@ Open http://127.0.0.1:4174. The container runs as an unprivileged user and serve
 - **Select (S)** uses the actual GPU splat rasterization and current submitted draw order for point picking. **Box (B)** selects submitted splat centers across depth; it is not an occlusion mask. Shift adds, Alt subtracts, Ctrl/⌘ toggles a selection. **Orbit (V)** returns to navigation.
 - **Move (G)** translates the selected centers in the camera-target plane on pointer release. The inspector provides exact numeric translation, positive scale and X→Y→Z extrinsic rotation, centered on the selected geometry by default. Affine shape edits transform the covariance, not just the point positions.
 - Recolor and set opacity, hide/show points, or delete a selection; at least one visible point remains. Undo and redo restore document data and selection with bounded sparse history. Local rendering uploads changed scene buffers once per edit, not once per animation frame.
-- Export the visible edited core as binary PLY. Hidden/deleted points are not included. Anisotropic edits export covariance as degree-zero 3DGS scale/quaternion/color/opacity. Higher-order SH, source-world registration and original authoring metadata are **not restored**. Re-import normalizes the scene bounds again; the export is a baked renderable asset, not a full editor session.
+- **Save Project** (Ctrl/⌘+S) and **Open Project** preserve the original core, all working rows including hidden/deleted points, selection and revision in a bounded checksummed `.splatproject` file. The file is local and reopen starts a fresh undo/redo stack; camera settings and benchmark slots are not stored. Save before leaving or replacing a changed document. **Export PLY** remains a separate baked visible asset and does not clear native project dirtiness. Hidden/deleted points are not included. Anisotropic edits export covariance as degree-zero 3DGS scale/quaternion/color/opacity. Higher-order SH, source-world registration and original authoring metadata are **not restored**. Re-import normalizes the scene bounds again; the export is a baked renderable asset, not a full editor session.
 
 **Review cycle:** capture Original in the separate **Edit Quality** workspace before touching the source, edit locally, then capture Edited at the automatically matched camera. Selection highlight is excluded from every benchmark capture. This is an explicit edited-asset quality gate, not an isolated renderer performance claim.
 
-See [editor architecture, fidelity and limits](docs/editor.md).
+See [editor architecture, native format and fidelity limits](docs/editor.md).
 
 ## Controls
 

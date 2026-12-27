@@ -88,3 +88,9 @@ test('live capture carries validated local editor lineage and rejects inconsiste
  const edit=mockCapture(),candidate=await captureRegression({renderer:edit.renderer,scene:changed,settings,editorLineage:{...editorLineage,revision:1},frame:edit.frame,clock:edit.clock});
  assert.notEqual(candidate.scene.fingerprint,sourceFingerprint);assert.equal(candidate.scene.editorLineage.sourceFingerprint,sourceFingerprint);validateCapture(candidate);
 });
+
+test('capture rejects a renderer with a different installed scene before drawing',async()=>{
+ const mock=mockCapture();mock.renderer.scene={...scene};
+ await assert.rejects(captureRegression({renderer:mock.renderer,scene,settings,frame:mock.frame,clock:mock.clock}),/installed renderer scene/);
+ assert.equal(mock.draws.length,0);
+});

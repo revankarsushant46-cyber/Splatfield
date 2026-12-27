@@ -2,6 +2,7 @@
 // Requires Node >=22 and local Chrome; not a hardware performance benchmark.
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
+import {webcrypto} from 'node:crypto';
 import {once} from 'node:events';
 import {mkdtemp,readFile,writeFile,rm,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -11,6 +12,8 @@ import {setTimeout as pause} from 'node:timers/promises';
 import {loadAssets,createStaticServer} from '../serve.mjs';
 import {validateCapture,compareCaptures} from '../web/regression-compare.mjs';
 import {compareEditQuality} from '../web/edit-quality.mjs';
+import {importEditorProject} from '../web/editor-project.mjs';
+import {sceneFingerprint} from '../web/regression-capture.mjs';
 import {parsePly} from '../web/ply.mjs';
 import {defaultCamera,cameraPose,perspective,transformPoint} from '../web/math.mjs';
 
@@ -283,6 +286,70 @@ try{
  assert.equal(await stateText('reg-baseline-state'),'Ready');
  assert.equal(await stateText('reg-candidate-state'),'Ready');
  await click('regression-close');
+
+ // Native project: retain hidden/deleted slots and selection, verify exact
+ // file bytes/lineage, refuse corrupt input and respect dirty replacement.
+ assert.equal(await evaluate(d('editor-dirty')+'.hidden'),false,'baked PLY export must not clear native project dirtiness');
+ await click('editor-hide');
+ assert.equal(await stateText('editor-visible'),'5');assert.equal(await stateText('editor-hidden'),'1');
+ await evaluate("document.querySelector('.tool-button[data-tool=select]').click()");
+ for(const {x,y} of centers){
+  await cdp.send('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',buttons:1,clickCount:1});
+  await cdp.send('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',buttons:0,clickCount:1});
+  if(await stateText('editor-selected')==='1')break;
+ }
+ assert.equal(await stateText('editor-selected'),'1','pick another visible stable point');
+ await click('editor-delete');assert.equal(await stateText('editor-visible'),'4');assert.equal(await stateText('editor-deleted'),'1');
+ await click('editor-select-all');assert.equal(await stateText('editor-selected'),'4');
+ const projectPath=join(profile,'oriented-gaussians.splatproject');
+ await click('editor-save-project');
+ await waitFor(async()=>{const st=await stat(projectPath);return st.size>0;},'native project downloaded');
+ await waitFor(()=>evaluate(d('editor-dirty')+'.hidden'),'native project marked saved');
+ const projectBytes=await readFile(projectPath),saved=await importEditorProject(projectBytes,webcrypto.subtle);
+ assert.equal(saved.editor.stats().hidden,1);assert.equal(saved.editor.stats().deleted,1);assert.equal(saved.editor.stats().visible,4);assert.equal(saved.editor.stats().selected,4);
+ assert.equal(saved.editor.stats().canUndo,false);
+ const sourceId=await sceneFingerprint(saved.editor.sourceSnapshot(),webcrypto.subtle),workingId=await sceneFingerprint(saved.editor.snapshot().scene,webcrypto.subtle);
+ assert.equal(sourceId,originalQuality.scene.fingerprint);assert.notEqual(workingId,sourceId);
+ const corrupted=join(profile,'corrupted.splatproject'),badBytes=new Uint8Array(projectBytes);badBytes[badBytes.length-1]^=1;await writeFile(corrupted,badBytes);
+ await fileInput('import-project',corrupted);
+ await waitFor(()=>evaluate(d('notice')+'.textContent.includes("checksum") && '+d('loading')+'.hidden'),'corrupt project rejected');
+ assert.equal(await stateText('editor-visible'),'4');
+ await click('editor-show-all');assert.equal(await stateText('editor-visible'),'5');
+ assert.equal(await evaluate(d('editor-dirty')+'.hidden'),false);
+ let acceptReplace=false,dialogs=0;
+ cdp.on('Page.javascriptDialogOpening',event=>{
+  if(event.type==='confirm'){dialogs++;cdp.send('Page.handleJavaScriptDialog',{accept:acceptReplace}).catch(error=>exceptions.push(error.message));}
+  else cdp.send('Page.handleJavaScriptDialog',{accept:false}).catch(error=>exceptions.push(error.message));
+ });
+ await fileInput('import-project',projectPath);
+ await waitFor(async()=>dialogs===1&&await evaluate(d('loading')+'.hidden'),'cancel project replacement');
+ assert.equal(await stateText('editor-visible'),'5','cancel keeps active edited scene');
+ acceptReplace=true;
+ await fileInput('import-project',projectPath);
+ await waitFor(async()=>dialogs===2&&await evaluate(d('loading')+'.hidden && '+d('editor-visible')+'.textContent==="4"'),'accept project replacement');
+ assert.equal(await stateText('editor-hidden'),'1');assert.equal(await stateText('editor-deleted'),'1');assert.equal(await stateText('editor-selected'),'4');
+ assert.equal(await evaluate(d('editor-dirty')+'.hidden'),true);
+ assert.equal(await evaluate(d('editor-undo')+'.disabled && '+d('editor-redo')+'.disabled'),true,'history deliberately starts empty after reopening');
+
+ // The original slot remains local to this browser session; the project
+ // itself saved no capture slots. Restore lineage against that prior original.
+ await click('open-regression');await click('reg-mode-edit');
+ assert.equal(await stateText('reg-baseline-state'),'Ready');
+ await rm(join(profile,'splatfield-edit-edited.json'),{force:true});
+ await click('reg-candidate-capture');
+ await waitFor(()=>evaluate(d('regression-progress')+'.hidden && !'+d('reg-candidate-save')+'.disabled'),'reopened edited capture',60000);
+ const reopened=validateCapture(await download('reg-candidate-save','splatfield-edit-edited.json'));
+ assert.equal(reopened.scene.fingerprint,workingId);
+ assert.equal(reopened.scene.editorLineage.sourceFingerprint,sourceId);
+ assert.equal(reopened.scene.editorLineage.revision,saved.editor.revision);
+ assert.equal(reopened.scene.points,4);
+ const restoredQuality=compareEditQuality(originalQuality,reopened);
+ assert.equal(restoredQuality.metrics.points.candidate,4);
+ await click('regression-compare');
+ await waitFor(()=>evaluate('!'+d('regression-result')+'.hidden'),'reopened edit quality comparison');
+ await click('regression-close');
+ console.log('Native project smoke: download, exact local source/working state, hidden/deleted/selection, corruption rejection, dirty replacement cancellation/confirmation, empty restored history and preserved edit-quality lineage.');
+
  await click('editor-render-tab');
  assert.equal(await evaluate(d('render-inspector')+'.hidden'),false);
  assert.equal(await evaluate(d('edit-inspector')+'.hidden'),true);
