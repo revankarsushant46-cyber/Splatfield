@@ -19,7 +19,7 @@ function vector(type){
  });
 }
 export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,applyScene,frameView,getAspect,notice}){
- let editor=null,enabled=false,tool='orbit',gesture=null,savedRevision=0,savedSelection=new Uint32Array(),undoLabels=[],redoLabels=[],sourceName='Scene',sourceSynthetic=false,saveState='new',historyBase='Scene loaded',pendingSave=null;
+ let editor=null,enabled=false,allowFileExports=false,tool='orbit',gesture=null,savedRevision=0,savedSelection=new Uint32Array(),undoLabels=[],redoLabels=[],sourceName='Scene',sourceSynthetic=false,saveState='new',historyBase='Scene loaded',pendingSave=null;
  const tools=[...document.querySelectorAll('.tool-button[data-tool]')];
  function sameSelection(a,b){return a.length===b.length&&a.every((id,i)=>id===b[i]);}
  function dirty(selection=editor?.selection(),stats=editor?.stats()){
@@ -76,9 +76,9 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
   const s=editor?.stats(),selection=editor?.selection(),changed=dirty(selection,s);
   for(const key of ['visible','selected','hidden','deleted'])$('editor-'+key).textContent=number(s?.[key]);
   $('editor-dirty').hidden=!changed;reflectSaveState(changed);
-  const ready=enabled&&!!s,selected=ready&&s.selected>0;
-  $('editor-export').disabled=!ready;
-  $('editor-save-project').disabled=!ready||!!pendingSave;
+  const ready=enabled&&!!s,selected=ready&&s.selected>0,filesReady=!!s&&(enabled||allowFileExports);
+  $('editor-export').disabled=!filesReady;
+  $('editor-save-project').disabled=!filesReady||!!pendingSave;
   // Don't begin a performance capture while async project encoding/hashing is pending.
   $('open-regression').disabled=!!pendingSave;
   $('editor-select-all').disabled=!ready||s.selected===s.visible;
@@ -122,7 +122,7 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
   }catch(error){notice(error.message||'History action failed.',true);refresh();}
  }
  function exportScene(){
-  if(!enabled||!editor)return;
+  if((!enabled&&!allowFileExports)||!editor)return;
   try{
    const bytes=exportEditorPly(editor,{format:'binary'});
    downloadBytes(bytes,filenameBase(sourceName)+'-edited.ply');
@@ -130,7 +130,7 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
   }catch(error){notice(error.message||'PLY export failed.',true);}
  }
  async function saveProject(){
-  if(!enabled||!editor||pendingSave)return;
+  if((!enabled&&!allowFileExports)||!editor||pendingSave)return;
   // Capture the revision and selection before encoding. A subsequent edit or
   // project switch must never be declared saved by this earlier download.
   const request={editor,name:sourceName,synthetic:sourceSynthetic,revision:editor.stats().revision,selection:Uint32Array.from(editor.selection())};
@@ -184,9 +184,10 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
  $('edit-opacity').addEventListener('input',()=>{$('editor-opacity-value').textContent=Math.round(Number($('edit-opacity').value)/255*100)+'%';});
  $('edit-set-opacity').addEventListener('click',()=>edit('Set opacity '+$('editor-opacity-value').textContent,e=>e.setOpacity(Number($('edit-opacity').value))));
  document.addEventListener('keydown',e=>{
-  if(!enabled||!editor||$('regression-dialog').open||e.defaultPrevented)return;
+  if((!enabled&&!allowFileExports)||!editor||$('regression-dialog').open||e.defaultPrevented)return;
   const key=e.key.toLowerCase(),command=e.ctrlKey||e.metaKey;
   if(command&&key==='s'){e.preventDefault();if(!e.repeat)saveProject();return;}
+  if(!enabled)return;
   if(e.target.closest?.('input,textarea,select,[contenteditable="true"]'))return;
   if(command&&key==='z'){e.preventDefault();history(e.shiftKey?'redo':'undo');}
   else if(command&&key==='y'){e.preventDefault();history('redo');}
@@ -244,7 +245,7 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
  }
  return {
   attach(next,name,synthetic,{openedProject=false}={}){editor=next;sourceName=name;sourceSynthetic=synthetic;savedRevision=editor.stats().revision;savedSelection=Uint32Array.from(editor.selection());saveState=openedProject?'opened':'new';historyBase=openedProject?'Project opened':'Scene loaded';undoLabels=[];redoLabels=[];$('editor-source-name').textContent=name;$('editor-source-name').title=name;$('editor-scene-kind').textContent=openedProject?'Native project':synthetic?'Procedural splats':'Imported PLY';setTool('orbit');refresh();},
-  setEnabled(value){enabled=value;if(!value)clearGesture();refresh();},
+  setEnabled(value,{allowFileExports:files=false}={}){enabled=value;allowFileExports=files;if(!value)clearGesture();refresh();},
   canReplace(){return !dirty()||window.confirm('Discard unsaved project changes and load another scene? Save the native project first if you want to keep them.');},
   isSaving(){return !!pendingSave;},
   begin,move,end,refresh

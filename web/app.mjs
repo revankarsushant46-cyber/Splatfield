@@ -1,6 +1,6 @@
 import {buildAtriumScene} from './scene.mjs';
 import {defaultCamera,orbit,pan,zoom,clamp,cameraPose,frameScene} from './math.mjs';
-import {SplatRenderer,viewportSize} from './renderer.mjs';
+import {SplatRenderer,viewportSize,restoreDocumentRenderer} from './renderer.mjs';
 import {parsePly,MAX_PLY_BYTES} from './ply.mjs';
 import {captureRegression,sceneFingerprint} from './regression-capture.mjs';
 import {setupRegressionLab} from './regression-ui.mjs';
@@ -10,18 +10,20 @@ import {setupEditorUI} from './editor-ui.mjs';
 import {setupPaneLayout} from './pane-layout.mjs';
 const $=id=>document.getElementById(id);
 const smallScreen=matchMedia('(max-width: 560px)').matches;
-const state={scene:null,editor:null,sourceFingerprint:null,renderer:null,camera:defaultCamera(),density:smallScreen?.27:.39,footprint:1.15,scale:smallScreen?.60:.85,quality:smallScreen?'eco':'balanced',rawPoints:false,auto:false,overlay:true,frame:0,loadTicket:0,failed:false,lastTime:0,fps:0,interval:0,cpu:0,samples:[],lastStats:0,active:false,pointers:new Map(),capturing:false};
+const state={scene:null,editor:null,sourceFingerprint:null,renderer:null,camera:defaultCamera(),density:smallScreen?.27:.39,footprint:1.15,scale:smallScreen?.60:.85,quality:smallScreen?'eco':'balanced',rawPoints:false,auto:false,overlay:true,frame:0,loadTicket:0,failed:false,lastTime:0,fps:0,interval:0,cpu:0,samples:[],lastStats:0,active:false,pointers:new Map(),capturing:false,contextLost:false,restorePending:false};
 const canvas=$('scene-canvas'),qualityScales={eco:.60,balanced:.85,native:1};
 let noticeTimer,regression=null,editorUI=null;
 const fmt=n=>Number.isFinite(n)?Math.round(n).toLocaleString('en-US'):'—';
 const byte=(n)=>Number.isFinite(n)?(n/(1024*1024)).toFixed(2)+' MiB':'—';
 function notice(message,error=false){clearTimeout(noticeTimer);const el=$('notice');el.textContent=message;el.hidden=false;el.classList.toggle('error',error);if(!error)noticeTimer=setTimeout(()=>{el.hidden=true;},4500);}
 function setGpu(text,error=false){$('gpu-state').lastChild.textContent=' '+text;$('gpu-state').classList.toggle('error',error);}
-function setInteractive(enabled){$('import-ply').disabled=!enabled;$('import-project').disabled=!enabled;$('load-scene').disabled=!enabled;for(const id of ['density','footprint','orbit-toggle','overlay-toggle','reset-camera'])$(id).disabled=!enabled;for(const b of document.querySelectorAll('#quality button,#mode button'))b.disabled=!enabled;editorUI?.setEnabled(enabled);regression?.refresh();}
+function setInteractive(enabled){$('import-ply').disabled=!enabled;$('import-project').disabled=!enabled;$('load-scene').disabled=!enabled;for(const id of ['density','footprint','orbit-toggle','overlay-toggle','reset-camera'])$(id).disabled=!enabled;for(const b of document.querySelectorAll('#quality button,#mode button'))b.disabled=!enabled;editorUI?.setEnabled(enabled,{allowFileExports:state.failed&&!!state.editor&&!state.capturing});regression?.refresh();}
 function resetStats(){state.lastTime=0;state.fps=state.interval=state.cpu=0;state.samples=[];state.lastStats=0;$('fps-line').setAttribute('points','');}
 function fail(message,title='WebGL2 unavailable'){
  regression?.cancel();state.failed=true;state.auto=false;$('orbit-toggle').setAttribute('aria-pressed','false');cancelAnimationFrame(state.frame);state.frame=0;state.active=false;setInteractive(false);
- $('loading').hidden=true;$('fallback').hidden=false;$('fallback-title').textContent=title;$('fallback-message').textContent=message+' Static CPU reference shown; it is not a live render.';
+ $('loading').hidden=true;$('fallback').hidden=false;$('fallback-title').textContent=title;
+ const reference=$('fallback').querySelector('img');reference.hidden=!!state.editor;
+ $('fallback-message').textContent=message+(state.editor?' The local project remains in memory. Save Project or Export PLY before reloading.':' Static CPU reference shown; it is not a live render.');
  $('renderer-label').textContent='Unavailable';setGpu('Renderer unavailable',true);
  for(const id of ['fps','frame-ms','cpu-ms','active-points','buffer-size','resolution'])$(id).textContent='—';$('viewport-size').textContent='— × —';
 }
@@ -76,7 +78,7 @@ function applyEditedScene(snapshot){
   $('source-count').textContent=fmt(state.scene.count)+' visible points · '+byte(state.scene.positions.byteLength+state.scene.colors.byteLength+state.scene.radii.byteLength+(state.scene.covariance?.byteLength||0))+' attributes';
   $('total-points').textContent=fmt(state.scene.count);
   resetStats();syncControls();regression?.refresh();
- }catch(error){if(state.renderer.gl.isContextLost?.())fail('GPU context lost during edit: '+error.message,'Renderer stopped');throw error;}
+ }catch(error){if(state.renderer?.gl.isContextLost?.())fail('GPU context lost during edit: '+error.message,'Renderer stopped');throw error;}
 }
 function updateAxis(){const pose=cameraPose(state.camera);for(const [key,axis] of [['x',[1,0,0]],['y',[0,1,0]],['z',[0,0,1]]]){const x=31+24*pose.right.reduce((sum,v,i)=>sum+v*axis[i],0),y=34-24*pose.up.reduce((sum,v,i)=>sum+v*axis[i],0);const line=$('axis-'+key),label=$('axis-label-'+key);line.setAttribute('x2',x);line.setAttribute('y2',y);label.setAttribute('x',x+(x<31?-7:2));label.setAttribute('y',y+(y<34?-2:7));}}
 function metrics(stats,now){
@@ -110,7 +112,7 @@ function loadAtrium(){
 }
 async function importPly(file){
  if(!file)return;if(file.size>MAX_PLY_BYTES){notice('Choose a PLY under 32 MiB.',true);$('import-ply').value='';return;}
- if(!state.renderer){notice('Interactive import requires WebGL2.',true);$('import-ply').value='';return;}
+ if(!state.renderer||state.failed){notice('Interactive import requires WebGL2.',true);$('import-ply').value='';return;}
  const ticket=++state.loadTicket;$('loading').hidden=false;setInteractive(false);
  try{const scene=parsePly(await file.arrayBuffer());if(ticket!==state.loadTicket||!editorUI?.canReplace())return;installScene(scene,file.name.slice(0,100),false);startLoop();notice(fmt(scene.count)+(scene.trained?' oriented Gaussians imported. DC color only.':' local points imported.')+' No cloud upload.');}
  catch(e){if(ticket===state.loadTicket)notice(e.message||'Invalid PLY.',true);}
@@ -119,7 +121,7 @@ async function importPly(file){
 async function importProject(file){
  if(!file)return;
  if(file.size>MAX_PROJECT_BYTES){notice('Choose a Splatfield project under 32 MiB.',true);$('import-project').value='';return;}
- if(!state.renderer){notice('Reopening a project requires WebGL2.',true);$('import-project').value='';return;}
+ if(!state.renderer||state.failed){notice('Reopening a project requires WebGL2.',true);$('import-project').value='';return;}
  const ticket=++state.loadTicket;$('loading').hidden=false;setInteractive(false);
  try{
   const decoded=await importEditorProject(await file.arrayBuffer());
@@ -160,7 +162,40 @@ canvas.addEventListener('keydown',e=>{
  else if(e.key==='-'){e.preventDefault();state.camera=zoom(state.camera,90);}
  else if(e.key.toLowerCase()==='r'){e.preventDefault();resetView();}
 });
-canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();fail('The browser lost the GPU context. Reload the page to initialize the renderer again.','GPU context lost');});
+// WebGL can lose all GPU resources independently of the CPU document. Keep
+// the editor/history/selection and camera; abort stale I/O and captures.
+canvas.addEventListener('webglcontextlost',event=>{
+ event.preventDefault();state.restorePending=false;if(state.contextLost)return;
+ state.contextLost=true;++state.loadTicket;state.pointers.clear();
+ $('import-ply').value='';$('import-project').value='';
+ state.renderer=null; // the browser has invalidated every old GL resource
+ fail('The browser lost its graphics context. Waiting for graphics recovery.','GPU context lost');
+ setGpu('Graphics recovering',true);
+});
+function restoreGraphics(){
+ if(!state.contextLost)return;
+ state.restorePending=false;
+ let next=null;
+ try{
+  if(state.editor){
+   const restored=restoreDocumentRenderer(canvas,state.editor,state.density);next=restored.renderer;
+   // Only install a completely uploaded renderer. The editor and its
+   // history, camera, settings and saved regression slots are untouched.
+   state.renderer=next;state.scene=restored.scene;state.failed=false;state.contextLost=false;
+   $('fallback').hidden=true;$('loading').hidden=true;resetStats();syncControls();setInteractive(!state.capturing);startLoop();
+  }else{
+   next=new SplatRenderer(canvas);state.renderer=next;state.failed=false;state.contextLost=false;
+   atrium??=buildAtriumScene();installScene(atrium,'Atrium Study.',true);startLoop();
+  }
+  setGpu('WebGL2 active');$('renderer-label').textContent='WebGL2 · quads';
+  notice('Graphics restored. Your local project and edits were retained.');
+ }catch(error){
+  try{next?.dispose();}catch{}
+  state.renderer=null;state.contextLost=false;
+  fail('Graphics recovery failed: '+error.message,'Renderer stopped');
+ }
+}
+canvas.addEventListener('webglcontextrestored',()=>{if(state.capturing){state.restorePending=true;return;}restoreGraphics();});
 document.addEventListener('visibilitychange',()=>{if(document.hidden){regression?.cancel();cancelAnimationFrame(state.frame);state.frame=0;state.active=false;}else startLoop();});
 function canCapture(){return !!state.scene&&!!state.renderer&&!state.failed&&$('loading').hidden&&!document.hidden&&!editorUI?.isSaving();}
 async function captureCurrent(signal,onProgress,cameraFrame){
@@ -168,18 +203,22 @@ async function captureCurrent(signal,onProgress,cameraFrame){
  state.capturing=true;cancelAnimationFrame(state.frame);state.frame=0;state.active=false;state.pointers.clear();
  setInteractive(false);
  try{
-  const doc=state.editor,sourceFingerprint=await state.sourceFingerprint;
+  const doc=state.editor,renderer=state.renderer,scene=state.scene,sourceFingerprint=await state.sourceFingerprint;
+  if(signal?.aborted||state.failed||state.renderer!==renderer)throw new Error('Capture cancelled.');
   const editorLineage=sourceFingerprint&&doc?{sourceFingerprint,sourcePoints:doc.stats().total,revision:doc.revision}:undefined;
-  return await captureRegression({renderer:state.renderer,scene:state.scene,sceneName:$('scene-title').textContent,editorLineage,settings:{density:state.density,footprint:state.footprint,scale:state.scale,rawPoints:state.rawPoints},cameraFrame,signal,onProgress});
+  return await captureRegression({renderer,scene,sceneName:$('scene-title').textContent,editorLineage,settings:{density:state.density,footprint:state.footprint,scale:state.scale,rawPoints:state.rawPoints},cameraFrame,signal,onProgress});
  } finally {
-  state.capturing=false;resetStats();syncControls();setInteractive(!!state.renderer&&!state.failed);startLoop();
+  state.capturing=false;resetStats();syncControls();
+  // A fast browser restoration must not race old capture-query cleanup.
+  if(state.restorePending)restoreGraphics();else{setInteractive(!!state.renderer&&!state.failed);startLoop();}
  }
 }
-editorUI=setupEditorUI({canvas,getRenderer:()=>state.renderer,getCamera:()=>state.camera,getDrawOptions:currentDrawOptions,applyScene:applyEditedScene,frameView,getAspect:viewAspect,notice});
+editorUI=setupEditorUI({canvas,getRenderer:()=>state.failed?null:state.renderer,getCamera:()=>state.camera,getDrawOptions:currentDrawOptions,applyScene:applyEditedScene,frameView,getAspect:viewAspect,notice});
 regression=setupRegressionLab({canCapture,capture:captureCurrent});
 setupPaneLayout($('studio-workspace'));
 syncControls();
 requestAnimationFrame(()=>{
+ if(state.contextLost)return;
  try{atrium=buildAtriumScene();$('total-points').textContent=fmt(atrium.count);$('source-count').textContent=fmt(atrium.count)+' synthetic points';state.renderer=new SplatRenderer(canvas);setGpu('WebGL2 active');$('renderer-label').textContent='WebGL2 · quads';installScene(atrium,'Atrium Study.',true);startLoop();}
  catch(e){fail(e.message);}
 });

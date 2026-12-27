@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {SplatRenderer,shaderSources,editorShaderSources,packSceneTextures} from '../web/renderer.mjs';import {defaultCamera,orbit,gaussianCovariance} from '../web/math.mjs';
+import {SplatRenderer,shaderSources,editorShaderSources,packSceneTextures,restoreDocumentRenderer} from '../web/renderer.mjs';import {defaultCamera,orbit,gaussianCovariance} from '../web/math.mjs';
 function mockContext(){
  const calls={indexUploads:0,draws:[],shader:[],textures:[],deletedTextures:[],error:0,uniform2:[],framebuffers:[],viewports:[],readPixel:[0,0,0,0],enabled:new Set()};let n=1;const gl={NO_ERROR:0};
  for(const k of ['VERTEX_SHADER','FRAGMENT_SHADER','COMPILE_STATUS','LINK_STATUS','MAX_TEXTURE_SIZE','BLEND','SRC_ALPHA','ONE_MINUS_SRC_ALPHA','ONE','DEPTH_TEST','ARRAY_BUFFER','STATIC_DRAW','DYNAMIC_DRAW','FLOAT','UNSIGNED_BYTE','COLOR_BUFFER_BIT','UNSIGNED_INT','TRIANGLE_STRIP','TEXTURE_2D','TEXTURE0','TEXTURE1','NEAREST','TEXTURE_MIN_FILTER','TEXTURE_MAG_FILTER','TEXTURE_WRAP_S','TEXTURE_WRAP_T','CLAMP_TO_EDGE','RGBA32F','RGBA','RGBA8','FRAMEBUFFER','COLOR_ATTACHMENT0','FRAMEBUFFER_COMPLETE','DITHER'])gl[k]=n++;
@@ -92,4 +92,13 @@ test('renderer reuses sort buffers on orientation changes and rebuilds only for 
  r.setScene(sample(),1);r.draw(camera);assert.equal(r.orderWorkspace,workspace);
  r.setDensity(.5);r.draw(camera);assert.notEqual(r.orderWorkspace,workspace);assert.equal(r.orderWorkspace.count,2);
  r.dispose();assert.equal(r.orderWorkspace,null);
+});
+
+test('context restoration builds an independent renderer from the CPU document and publishes only completed uploads',()=>{
+ const scene=sample(),ids=Uint32Array.of(3,7,11,13),selection=Uint32Array.of(7,13),editor={snapshot:()=>({scene,ids}),selection:()=>selection};
+ const calls=[];class FakeRenderer{constructor(canvas){calls.push(['constructor',canvas]);}setScene(...args){calls.push(['scene',...args]);}setSelection(ids){calls.push(['selection',ids]);}dispose(){calls.push(['dispose']);}}
+ const canvas={},restored=restoreDocumentRenderer(canvas,editor,.75,FakeRenderer);
+ assert(restored.renderer instanceof FakeRenderer);assert.equal(restored.scene,scene);assert.deepEqual(calls,[['constructor',canvas],['scene',scene,.75,ids],['selection',selection]]);
+ class FailedRenderer extends FakeRenderer{setSelection(){throw new Error('test allocation failure');}}
+ assert.throws(()=>restoreDocumentRenderer(canvas,editor,1,FailedRenderer),/test allocation failure/);assert.deepEqual(calls.at(-1),['dispose']);
 });

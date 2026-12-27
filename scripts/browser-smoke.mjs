@@ -423,6 +423,47 @@ try{
  await waitFor(()=>evaluate('!'+d('regression-result')+'.hidden'),'reopened edit quality comparison');
  await click('regression-close');
  console.log('Native project smoke: download, exact local source/working state, hidden/deleted/selection, corruption rejection, dirty replacement cancellation/confirmation, empty restored history and preserved edit-quality lineage.');
+ // Deliberately lose actual WebGL2 during an in-progress capture on a
+ // changed document. CPU save/export must remain usable without GL, and
+ // restoration must not reset the editor, selection, history or prior slot.
+ await evaluate(d('edit-translate-x')+".value='0.1'");await click('edit-translate');await click('editor-undo');
+ assert.equal(await evaluate(d('editor-dirty')+'.hidden'),false,'undo still marks a later document revision');
+ const priorHistory=await stateText('editor-history');
+ assert.equal(await evaluate(d('editor-redo')+'.disabled'),false);
+ await click('open-regression');await click('reg-mode-edit');
+ await click('reg-candidate-capture');
+ await waitFor(()=>evaluate("!"+d('regression-progress')+".hidden"),'capture active before context loss');
+ assert.equal(await evaluate("(()=>{const gl="+d('scene-canvas')+".getContext('webgl2');window.__lostGL=gl.getExtension('WEBGL_lose_context');if(!window.__lostGL)return false;window.__lostGL.loseContext();return true;})()"),true,'real WebGL context loss extension');
+ await waitFor(()=>evaluate(d('gpu-state')+".textContent.includes('Graphics recovering') && "+d('regression-progress')+".hidden"),'context loss cancels active capture');
+ assert.equal(await stateText('reg-candidate-state'),'Ready','previous regression slot preserved');
+ assert.match(await stateText('regression-status'),/Previous saved slot preserved/);
+ await click('regression-close');
+ assert.equal(await evaluate(d('editor-dirty')+'.hidden'),false,'unsaved revision retained');
+ assert.equal(await stateText('editor-visible'),'4');assert.equal(await stateText('editor-selected'),'4');
+ assert.equal(await stateText('editor-history'),priorHistory);
+ assert.equal(await evaluate("!"+d('editor-save-project')+".disabled && !"+d('editor-export')+".disabled && "+d('edit-translate')+".closest('fieldset').disabled"),true,'CPU file actions available while editing disabled');
+ assert.equal(await evaluate(d('fallback')+".querySelector('img').hidden"),true,'do not misrepresent imported scene using Atrium reference');
+ const recoveryPath=join(profile,'oriented-gaussians.splatproject');
+ await rm(recoveryPath,{force:true});await click('editor-save-project');
+ await waitFor(async()=>{const st=await stat(recoveryPath);return st.size>0;},'native project saved without GL');
+ const lostBytes=await readFile(recoveryPath),lostSaved=await importEditorProject(lostBytes,webcrypto.subtle);
+ assert.equal(lostSaved.editor.stats().visible,4);assert.equal(lostSaved.editor.stats().selected,4);
+ assert.equal(await sceneFingerprint(lostSaved.editor.snapshot().scene,webcrypto.subtle),workingId);
+ const lostPlyPath=join(profile,'oriented-gaussians-edited.ply');await rm(lostPlyPath,{force:true});await click('editor-export');
+ await waitFor(async()=>{const st=await stat(lostPlyPath);return st.size>0;},'PLY export saved without GL');assert.equal(parsePly(await readFile(lostPlyPath)).count,4);
+ await evaluate("window.__lostGL.restoreContext()");
+ await waitFor(()=>evaluate(d('gpu-state')+".textContent.includes('WebGL2 active') && "+d('fallback')+".hidden && !"+d('editor-redo')+".disabled"),'graphics restored with document history',60000);
+ assert.equal(await stateText('editor-visible'),'4');assert.equal(await stateText('editor-selected'),'4');assert.equal(await stateText('editor-history'),priorHistory);
+ assert.equal(await evaluate(d('editor-dirty')+'.hidden'),true);
+ await rm(recoveryPath,{force:true});await click('editor-save-project');
+ await waitFor(async()=>{const st=await stat(recoveryPath);return st.size>0;},'native save after GL restore');
+ assert.deepEqual(await readFile(recoveryPath),lostBytes,'restore preserves exact CPU project bytes and revision');
+ await click('open-regression');assert.equal(await stateText('reg-candidate-state'),'Ready');
+ await rm(join(profile,'splatfield-edit-edited.json'),{force:true});
+ const retained=await download('reg-candidate-save','splatfield-edit-edited.json');assert.deepEqual(validateCapture(retained),reopened,'aborted capture does not replace saved slot');
+ await click('regression-close');
+ console.log('Context recovery smoke: forced loss during measured capture; previous slot retained, exact native project and PLY saved without GL, renderer restored, selection/history/dirty state preserved.');
+
 
 
  // Re-find translated geometry beyond the original camera's clip volume.
