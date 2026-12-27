@@ -174,8 +174,10 @@ try{
  const persistedLayout=await evaluate("JSON.parse(localStorage.getItem('splatfield.panes.v1'))");
  assert.deepEqual(persistedLayout,{version:1,left:leftBefore+74,right:228});
  await snap('studio-resized');
+ csp.push(...await evaluate('window.__smokeCSP'));
+ await evaluate('window.__paneReloadWitness=true');
  await cdp.send('Page.reload');
- await waitFor(()=>evaluate("document.readyState==='complete' && "+d('loading')+".hidden && "+d('gpu-state')+".textContent.includes('WebGL2 active')"),'reloaded layout restored',60000);
+ await waitFor(()=>evaluate("window.__paneReloadWitness!==true && document.readyState==='complete' && "+d('loading')+".hidden && "+d('gpu-state')+".textContent.includes('WebGL2 active') && Number("+d('resize-scene')+".getAttribute('aria-valuenow'))==="+String(leftBefore+74)),'new document restored persisted layout',60000);
  assert.equal(await val('resize-scene'),leftBefore+74);assert.equal(await val('resize-inspector'),228);
  await click('reset-layout');
  await waitFor(async()=>await val('resize-scene')===leftBefore&&await val('resize-inspector')===rightBefore,'reset layout');
