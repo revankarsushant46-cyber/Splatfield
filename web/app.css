@@ -390,3 +390,5 @@ footer { grid-column: 1/-1; display: flex; align-items: center; justify-content:
 @keyframes save-indicator{50%{opacity:.35}}
 @media(prefers-reduced-motion:reduce){.project-save-status[data-state=saving]::before{animation:none}}
 @media(max-width:560px){.project-file{padding:10px 13px 0}.project-file-actions .button{min-height:38px}.project-save-status{min-height:22px}}
+
+.voxel-selection{margin-top:9px;border-top:1px solid var(--line);padding-top:7px;font-size:12px}.voxel-selection summary{cursor:pointer;font-weight:600}.voxel-selection label{display:block;margin:8px 0 5px;color:var(--muted)}.voxel-selection input{width:100%;min-width:0;padding:7px 8px;border:1px solid var(--line);border-radius:7px;background:var(--surface,#fff);font:inherit;color:inherit}.voxel-selection .button{margin-top:6px;width:100%;min-height:34px;font-size:11px}.voxel-selection .rail-copy{margin-bottom:0}

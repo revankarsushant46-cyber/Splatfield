@@ -137,3 +137,33 @@ test('failed synchronous renderer publication restores exact edit and undo/redo 
  let published=false;assert(e.transact(doc=>doc.redo(),(snapshot,ids)=>{published=true;assert.equal(snapshot.scene.positions[0],-1);assert.deepEqual(array(ids),[0]);}));
  assert(published);assert.equal(e.stats().canRedo,false);
 });
+
+test('voxel candidates use signed grid coordinates, opacity and stable ID, without mutating editor',()=>{
+ const n=8,positions=Float32Array.of(-.9,0,0,-.2,0,0,.1,0,0,.7,0,0,.8,0,0,1.1,0,0,1.4,0,0,1.7,0,0),colors=new Uint8Array(n*4);
+ [10,220,190,190,20,10,250,240].forEach((a,i)=>colors[i*4+3]=a);
+ const e=new SceneEditor({count:n,positions,colors,radii:new Float32Array(n).fill(.3)});e.select([6]);e.hide();e.select([7]);e.delete();e.select([1]);
+ const before=e.snapshot(),revision=e.revision,stats=e.stats();
+ assert.deepEqual([...e.voxelCandidates(1)],[0,3,4]);
+ assert.equal(e.snapshot(),before);assert.deepEqual(e.stats(),stats);assert.deepEqual([...e.selection()],[1]);assert.equal(e.revision,revision);
+ assert.deepEqual([...e.voxelCandidates(.01)],[]);
+ const ids=e.voxelCandidates(1);e.select(ids);assert(e.hide());assert.deepEqual([...e.snapshot().ids],[1,2,5]);
+ assert(e.undo());assert.deepEqual([...e.snapshot().ids],[0,1,2,3,4,5]);assert.deepEqual([...e.selection()],[0,3,4]);
+ for(const invalid of [0,-1,NaN,Infinity,.00001,1000001])assert.throws(()=>e.voxelCandidates(invalid),/Voxel size/);
+});
+test('voxel thinning matches independent occupancy oracle over seeded points, including large signed cells',()=>{
+ const n=4096,positions=new Float32Array(n*3),colors=new Uint8Array(n*4),radii=new Float32Array(n).fill(.1);let state=11;
+ const rand=()=>((state=(Math.imul(state,1664525)+1013904223)>>>0)/2**32);
+ for(let i=0;i<n;i++){for(let j=0;j<3;j++)positions[3*i+j]=(rand()-.5)*20;colors[i*4+3]=Math.floor(rand()*256);}
+ positions.set([1000000,0,0,1000000,0,0,-1000000,0,0],0);
+ const e=new SceneEditor({count:n,positions,colors,radii});
+ for(const cell of [.0001,.2,1,3,1000000]){
+  const keep=new Map();
+  for(let i=0;i<n;i++){
+   const key=[0,1,2].map(k=>Math.floor(positions[i*3+k]/cell)).join(','),prior=keep.get(key);
+   if(prior===undefined||colors[i*4+3]>colors[prior*4+3])keep.set(key,i);
+  }
+  const expected=new Set(keep.values()),actual=e.voxelCandidates(cell);
+  assert.deepEqual([...actual],Array.from({length:n},(_,i)=>i).filter(i=>!expected.has(i)));
+  assert(actual.length<n);
+ }
+});
