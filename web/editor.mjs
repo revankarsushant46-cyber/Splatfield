@@ -51,7 +51,7 @@ function copyMeta(scene){
  return meta;
 }
 export class SceneEditor {
- #buffers;#meta;#explicitCov;#count;#counts;#selection=new Set();
+ #buffers;#meta;#source;#explicitCov;#count;#counts;#selection=new Set();
  #undo=[];#redo=[];#historyBytes=0;#limitBytes;#limitEntries;
  #revision=0;#cache=null;#transaction=null;
  constructor(scene,{historyBytes=EDITOR_LIMITS.historyBytes,historyEntries=EDITOR_LIMITS.historyEntries}={}){
@@ -67,6 +67,48 @@ export class SceneEditor {
    else {const variance=radius*radius/9;cov[6*i]=cov[6*i+3]=cov[6*i+5]=variance;}
   }
   this.#buffers={positions:new Float32Array(positions),colors:new Uint8Array(colors),radii:new Float32Array(radii),covariance:cov,status:new Uint8Array(count)};
+  this.#source={...copyMeta(scene),count,positions:new Float32Array(positions),colors:new Uint8Array(colors),radii:new Float32Array(radii),...(covariance?{covariance:new Float32Array(covariance)}:{})};
+ }
+ // Copy the actual immutable source, including its original covariance
+ // convention. Saved projects never invent a source from the edited view.
+ sourceSnapshot(){
+  const s=this.#source;
+  return {...copyMeta(s),count:s.count,positions:new Float32Array(s.positions),colors:new Uint8Array(s.colors),radii:new Float32Array(s.radii),...(s.covariance?{covariance:new Float32Array(s.covariance)}:{})};
+ }
+ projectState(){
+  const b=this.#buffers;
+  return {source:this.sourceSnapshot(),working:{positions:new Float32Array(b.positions),colors:new Uint8Array(b.colors),radii:new Float32Array(b.radii),covariance:new Float32Array(b.covariance),status:new Uint8Array(b.status)},workingExplicitCovariance:this.#explicitCov,revision:this.#revision,selected:this.selection()};
+ }
+ static fromProject(project,options={}){
+  if(!project||typeof project.workingExplicitCovariance!=='boolean'||!Number.isSafeInteger(project.revision)||project.revision<0||project.revision>=0xffffffff||!(project.selected instanceof Uint32Array))throw new Error('Invalid project state.');
+  const editor=new SceneEditor(project.source,options),n=editor.#count,w=project.working;
+  if(!w||!(w.positions instanceof Float32Array)||w.positions.length!==n*3||!(w.colors instanceof Uint8Array)||w.colors.length!==n*4||!(w.radii instanceof Float32Array)||w.radii.length!==n||!(w.covariance instanceof Float32Array)||w.covariance.length!==n*6||!(w.status instanceof Uint8Array)||w.status.length!==n||project.selected.length>n)throw new Error('Invalid project array lengths.');
+  if(editor.#source.covariance&&!project.workingExplicitCovariance)throw new Error('Oriented source cannot silently lose its covariance.');
+  const count=[0,0,0],original=editor.#buffers;
+  for(let i=0;i<n;i++){
+   const p=Array.from(w.positions.subarray(i*3,i*3+3)),r=w.radii[i],cov=Array.from(w.covariance.subarray(i*6,i*6+6)),status=w.status[i];
+   if(!validPosition(p)||!Number.isFinite(r)||r<=0||r>EDITOR_LIMITS.radius||!validCovariance(cov))throw new Error('Project has invalid working center, radius or covariance.');
+   if(status!==VISIBLE&&status!==HIDDEN&&status!==DELETED)throw new Error('Project has invalid point visibility status.');
+   count[status]++;
+   if(!project.workingExplicitCovariance){
+    const variance=Math.fround(r*r/9),expected=[variance,0,0,variance,0,variance];
+    if(cov.some((v,k)=>v!==expected[k]))throw new Error('Implicit covariance is inconsistent with working radius.');
+   }
+   if(project.revision===0){
+    if(status!==VISIBLE||project.workingExplicitCovariance!==editor.#explicitCov||r!==original.radii[i]||p.some((v,k)=>v!==original.positions[i*3+k])||cov.some((v,k)=>v!==original.covariance[i*6+k])||Array.from(w.colors.subarray(i*4,i*4+4)).some((v,k)=>v!==original.colors[i*4+k]))throw new Error('Revision-zero project must retain the original scene.');
+   }
+  }
+  if(count[VISIBLE]<1)throw new Error('Project must retain at least one visible point.');
+  for(let i=0;i<project.selected.length;i++){
+   const id=project.selected[i];
+   if(id>=n||w.status[id]!==VISIBLE||(i&&id<=project.selected[i-1]))throw new Error('Project selection contains invalid or nonvisible stable IDs.');
+  }
+  // The temporary editor is independent of the active renderer. Nothing is
+  // published until its complete structure has been validated.
+  for(const field of Object.keys(STRIDE))editor.#buffers[field].set(w[field]);
+  editor.#counts=count;editor.#selection=new Set(project.selected);editor.#explicitCov=project.workingExplicitCovariance;editor.#revision=project.revision;
+  // Version one deliberately keeps no persisted history.
+  return editor;
  }
  get revision(){return this.#revision;}
  stats(){
@@ -222,8 +264,9 @@ export class SceneEditor {
   const covariance=new Float32Array(ids.length*6),radii=new Float32Array(ids.length),uniform=s[0]===s[1]&&s[1]===s[2];
   const explicitAfter=this.#explicitCov||!uniform;
   for(let j=0;j<ids.length;j++){
-   const id=ids[j],start=id*6,c=transformCovariance(Array.from(this.#buffers.covariance.subarray(start,start+6)),a).map(Math.fround);
+   const id=ids[j],start=id*6;let c=transformCovariance(Array.from(this.#buffers.covariance.subarray(start,start+6)),a).map(Math.fround);
    const radius=Math.fround(uniform?this.#buffers.radii[id]*s[0]:Math.sqrt(Math.max(0,maxEigen(c)))*(this.#meta.trained?1:3));
+   if(!explicitAfter){const variance=Math.fround(radius*radius/9);c=[variance,0,0,variance,0,variance];}
    if(!validCovariance(c)||!Number.isFinite(radius)||radius<=0||radius>EDITOR_LIMITS.radius)throw new Error('Scale would exceed the supported Gaussian radius or covariance range.');
    covariance.set(c,j*6);radii[j]=radius;
   }

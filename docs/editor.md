@@ -25,9 +25,27 @@ The editor applies translation to centers; rotation defaults to the selection ce
 
 ## History and storage
 
-The source is copied, never overwritten. Edits use sparse typed before/after patches for selected source IDs; normal failed commands leave data/history unchanged. Undo/redo restore the selection at the edit boundary as well as the changed attributes and visibility. A new edit after undo discards redo history. History is limited to 64 commands and 64 MiB of typed-array payload; oldest records are evicted to stay bounded and an edit too large for one record is rejected. The application also retains source/editor/render data and GPU buffers, so this history budget is **not** a total process-memory estimate.
+The source is copied, never overwritten. The editor now owns an immutable original core snapshot separately from working arrays and disposable compact renderer buffers. Edits use sparse typed before/after patches for selected source IDs; normal failed commands leave data/history unchanged. Undo/redo restore the selection at the edit boundary as well as the changed attributes and visibility. A new edit after undo discards redo history. History is limited to 64 commands and 64 MiB of typed-array payload; oldest records are evicted to stay bounded and an edit too large for one record is rejected. The application also retains source/editor/render data and GPU buffers, so this history budget is **not** a total process-memory estimate.
 
-Selection and edits are local to this browser session. There is no project database, cloud sync, layer graph, durable saved undo history, or multi-user editing. Export captures the visible scene, not the hidden/deleted slots, selection or history. The UI warns before replacing a changed scene; exporting a file does not guarantee its download was saved, so keep an independent original.
+Selection and edits are local to this browser session unless explicitly saved as a native project. There is no project database, cloud sync, layer graph, durable saved undo history, or multi-user editing. PLY export captures the visible scene, not the hidden/deleted slots, selection or history, and does not mark the project saved. The UI warns before replacing changed revisions or selection. Native save captures a specific revision/selection before asynchronous hashing; any later changes remain dirty. Starting a download cannot prove the browser retained the file, so keep the downloaded project and original independently.
+
+## Native project v1
+
+The **Save Project** action (Ctrl/⌘+S) creates a local `.splatproject` file. Open Project verifies the entire file and constructs a temporary editor before replacing the active document; failed decoding or a cancelled replacement leaves the existing scene unchanged. Valid reopening restores source and working geometry, hidden/deleted rows, selection, stable source-row IDs and revision. The undo/redo stack deliberately starts empty; camera and renderer settings and benchmark capture slots are **not persisted** in the file. Prior exported original captures can still be used for Edit Quality with the restored source fingerprint and matching settings/camera.
+
+The version-one binary layout is little-endian:
+
+| Section | Encoding / bound |
+| --- | --- |
+| Prefix | 8 ASCII magic bytes `SPLATPRJ`; uint32 version = 1; uint32 UTF-8 header byte length; uint32 payload byte length |
+| Header | ≤4 KiB JSON metadata with exact schema fields, point count, display name, original flags/metadata, revision, covariance conventions and session-only history policy |
+| Original core | Float32 XYZ (3), RGBA bytes (4), Float32 radius (1), optional Float32 symmetric covariance (6) per source row; grouped by attribute |
+| Working core | Float32 XYZ (3), RGBA bytes (4), Float32 radius (1), Float32 covariance (6), one visibility byte (0 visible / 1 hidden / 2 deleted), one 0/1 selection-mask byte per row; grouped by attribute |
+| Integrity footer | 32 raw bytes of SHA-256 digest covering prefix, header, and payload |
+
+The complete file is bounded to 32 MiB, with at most 250,000 source rows; the largest working+source payload is 90 bytes per row (22.5 MB). No archive or base64 expansion. The parser checks the exact payload length against point count before typed array allocation, rejects unsupported fields/version, invalid UTF-8, checksum differences, bad geometry/covariance/radius, invalid or wholly hidden state, hidden/deleted selection, and revision-zero data inconsistent with the source. The checksum detects corruption, not authorship or maliciously recomputed data; all structural checks still run after a valid digest. Web Crypto requires HTTPS or loopback. Files never upload automatically.
+
+Owning source, working state, history, snapshots, export buffers and GPU buffers entails additional memory beyond file size. The history budget is separate from the native file cap.
 
 ## Export
 
@@ -42,6 +60,6 @@ Lineage is not an attestation: the hashes identify canonical rendered attributes
 ## Limits and roadmap
 
 - Bounded 250,000 source splats from supported PLY formats; no streamed millions-of-points editing.
-- No brush-based morphology, learned scene repair, segmentation, photogrammetry, compositing layers, timelines, persistent project format, or full spherical harmonics reconstruction.
-- A connected workspace could later persist an explicit local project journal and support user-approved report sharing with ownership controls. This build does not upload scenes or synchronize them.
+- No brush-based morphology, learned scene repair, segmentation, photogrammetry, compositing layers, timelines, persisted undo/redo journal, or full spherical harmonics reconstruction.
+- A later project format could persist a bounded undo/redo journal and explicit camera/benchmark workspace. A connected workspace could support user-approved report sharing with ownership controls. This build does not upload scenes or synchronize them.
 - Live physical GPU profiling on target browsers is still necessary. Current CI exercises the real software-rendered browser, shader rasterization, core numerical and reversible-edit tests.
