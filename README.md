@@ -93,6 +93,10 @@ The Obsidian Studio workstation uses locally bundled Syne display typography pai
 
 Drag either vertical divider on desktop, or focus it and use Left/Right (Shift for larger steps), Home/End to resize the associated pane. Side widths are bounded and preserve the central work surface. Very narrow rails adapt their controls; smaller screens stack panes and hide dividers. Only the two layout widths are stored locally, never scene data. Reset layout returns to defaults.
 
+## Graphics recovery
+
+If the browser loses WebGL, Splatfield aborts the current capture and retains the editor's CPU document, selection, history and camera. Save Project and Export PLY remain available without graphics. If the browser restores WebGL, a fresh renderer uploads the same document and editing resumes. If restoration fails, save first before reloading. Pending scene import is cancelled; existing capture slots remain local. This is not a guarantee that browsers will always restore a lost graphics context.
+
 ## Controls
 
 - Mouse/touch: drag to orbit; Shift-drag/right-drag to pan; wheel or two-finger pinch to zoom.

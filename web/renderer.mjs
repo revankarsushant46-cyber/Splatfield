@@ -353,3 +353,17 @@ export class SplatRenderer {
   if(this.selectionResources){const r=this.selectionResources;gl.deleteBuffer(r.buffer);gl.deleteVertexArray(r.vao);gl.deleteProgram(r.program);this.selectionResources=null;}
  }
 }
+
+// Rebuild GPU resources from the existing CPU document. The caller alone
+// publishes this renderer after every upload/selection operation succeeds.
+export function restoreDocumentRenderer(canvas,editor,density,Renderer=SplatRenderer){
+ const snapshot=editor.snapshot(),renderer=new Renderer(canvas);
+ try{
+  renderer.setScene(snapshot.scene,density,snapshot.ids);
+  renderer.setSelection(editor.selection());
+  return {renderer,scene:snapshot.scene};
+ }catch(error){
+  try{renderer.dispose();}catch{}
+  throw error;
+ }
+}
