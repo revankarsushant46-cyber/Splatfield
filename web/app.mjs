@@ -4,16 +4,18 @@ import {SplatRenderer} from './renderer.mjs';
 import {parsePly,MAX_PLY_BYTES} from './ply.mjs';
 import {captureRegression} from './regression-capture.mjs';
 import {setupRegressionLab} from './regression-ui.mjs';
+import {SceneEditor} from './editor.mjs';
+import {setupEditorUI} from './editor-ui.mjs';
 const $=id=>document.getElementById(id);
 const smallScreen=matchMedia('(max-width: 560px)').matches;
 const state={scene:null,renderer:null,camera:defaultCamera(),density:smallScreen?.27:.39,footprint:1.15,scale:smallScreen?.60:.85,quality:smallScreen?'eco':'balanced',rawPoints:false,auto:false,overlay:true,frame:0,loadTicket:0,failed:false,lastTime:0,fps:0,interval:0,cpu:0,samples:[],lastStats:0,active:false,pointers:new Map(),capturing:false};
 const canvas=$('scene-canvas'),qualityScales={eco:.60,balanced:.85,native:1};
-let noticeTimer,regression=null;
+let noticeTimer,regression=null,editorUI=null;
 const fmt=n=>Number.isFinite(n)?Math.round(n).toLocaleString('en-US'):'—';
 const byte=(n)=>Number.isFinite(n)?(n/(1024*1024)).toFixed(2)+' MiB':'—';
 function notice(message,error=false){clearTimeout(noticeTimer);const el=$('notice');el.textContent=message;el.hidden=false;el.classList.toggle('error',error);if(!error)noticeTimer=setTimeout(()=>{el.hidden=true;},4500);}
 function setGpu(text,error=false){$('gpu-state').lastChild.textContent=' '+text;$('gpu-state').classList.toggle('error',error);}
-function setInteractive(enabled){$('import-ply').disabled=!enabled;$('load-scene').disabled=!enabled;for(const id of ['density','footprint','orbit-toggle','overlay-toggle','reset-camera'])$(id).disabled=!enabled;for(const b of document.querySelectorAll('#quality button,#mode button'))b.disabled=!enabled;regression?.refresh();}
+function setInteractive(enabled){$('import-ply').disabled=!enabled;$('load-scene').disabled=!enabled;for(const id of ['density','footprint','orbit-toggle','overlay-toggle','reset-camera'])$(id).disabled=!enabled;for(const b of document.querySelectorAll('#quality button,#mode button'))b.disabled=!enabled;editorUI?.setEnabled(enabled);regression?.refresh();}
 function resetStats(){state.lastTime=0;state.fps=state.interval=state.cpu=0;state.samples=[];state.lastStats=0;$('fps-line').setAttribute('points','');}
 function fail(message,title='WebGL2 unavailable'){
  regression?.cancel();state.failed=true;state.auto=false;$('orbit-toggle').setAttribute('aria-pressed','false');cancelAnimationFrame(state.frame);state.frame=0;state.active=false;setInteractive(false);
@@ -27,7 +29,7 @@ function syncControls(){
  for(const b of $('quality').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.quality===state.quality));
  for(const b of $('mode').querySelectorAll('button'))b.setAttribute('aria-pressed',String((b.dataset.mode==='points')===state.rawPoints));
  $('quality-caption').textContent=qualityScales[state.quality].toFixed(2)+'× render scale · capped for GPU load';
- $('mode-display').textContent=state.rawPoints?'Raw point centers':state.scene?.trained?'Anisotropic Gaussians':'Gaussian splats';
+ $('mode-display').textContent=state.rawPoints?'Raw point centers':state.scene?.covariance?'Anisotropic Gaussians':'Gaussian splats';
  $('orbit-toggle').setAttribute('aria-pressed',String(state.auto));$('overlay-toggle').setAttribute('aria-pressed',String(state.overlay));$('view-overlay').hidden=!state.overlay;
 }
 function resetView(){
@@ -36,8 +38,9 @@ function resetView(){
 }
 function installScene(scene,name,synthetic=true){
  const density=!synthetic&&scene.count<=1000?1:state.density;
- state.renderer?.setScene(scene,density);
- state.density=density;state.scene=scene;state.failed=false;resetView();
+ const nextEditor=new SceneEditor(scene),snapshot=nextEditor.snapshot();
+ state.renderer?.setScene(snapshot.scene,density,snapshot.ids);
+ state.density=density;state.scene=snapshot.scene;state.failed=false;resetView();
  $('scene-title').textContent=name;
  $('scene-subtitle').textContent=synthetic?'Original synthetic architecture · '+fmt(scene.count)+' isotropic Gaussians':scene.trained?'Imported oriented 3D Gaussians · DC color only':'Imported XYZ/RGB points · isotropic Gaussians';
  $('source-name').textContent=name;
@@ -45,7 +48,19 @@ function installScene(scene,name,synthetic=true){
  $('source-type').textContent=synthetic?'Procedural architecture':scene.trained?'Local 3DGS PLY · DC color':scene.format==='ascii'?'Local ASCII PLY':'Local binary PLY';
  $('source-count').textContent=fmt(scene.count)+' points · '+byte(scene.positions.byteLength+scene.colors.byteLength+scene.radii.byteLength+(scene.covariance?.byteLength||0))+' attributes';$('total-points').textContent=fmt(scene.count);
  $('scene-watermark').textContent=synthetic?'ORIGINAL SYNTHETIC SCENE / ATRIUM':scene.trained?'LOCAL 3DGS CORE / DC COLOR':'LOCAL POINT CLOUD / PLY';
- $('loading').hidden=true;$('fallback').hidden=true;resetStats();syncControls();setInteractive(!!state.renderer);
+ $('loading').hidden=true;$('fallback').hidden=true;resetStats();syncControls();editorUI?.attach(nextEditor,name,synthetic);setInteractive(!!state.renderer);
+}
+function currentDrawOptions(){
+ return {scale:state.scale,footprint:state.footprint*(state.scene?.trained?1:Math.pow(1/state.density,.29)),rawPoints:state.rawPoints,dpr:devicePixelRatio||1};
+}
+function applyEditedScene(snapshot){
+ try{
+  state.renderer.setScene(snapshot.scene,state.density,snapshot.ids);
+  state.scene=snapshot.scene;
+  $('source-count').textContent=fmt(state.scene.count)+' visible points · '+byte(state.scene.positions.byteLength+state.scene.colors.byteLength+state.scene.radii.byteLength+(state.scene.covariance?.byteLength||0))+' attributes';
+  $('total-points').textContent=fmt(state.scene.count);
+  resetStats();syncControls();regression?.refresh();
+ }catch(error){if(state.renderer.gl.isContextLost?.())fail('GPU context lost during edit: '+error.message,'Renderer stopped');throw error;}
 }
 function updateAxis(){const pose=cameraPose(state.camera);for(const [key,axis] of [['x',[1,0,0]],['y',[0,1,0]],['z',[0,0,1]]]){const x=31+24*pose.right.reduce((sum,v,i)=>sum+v*axis[i],0),y=34-24*pose.up.reduce((sum,v,i)=>sum+v*axis[i],0);const line=$('axis-'+key),label=$('axis-label-'+key);line.setAttribute('x2',x);line.setAttribute('y2',y);label.setAttribute('x',x+(x<31?-7:2));label.setAttribute('y',y+(y<34?-2:7));}}
 function metrics(stats,now){
@@ -65,7 +80,7 @@ function animate(now){
  try{
   const start=performance.now();
   // Mild density-dependent footprint compensation helps retain surfaces at iGPU detail settings.
-  const stats=state.renderer.draw(state.camera,{scale:state.scale,footprint:state.footprint*(state.scene.trained?1:Math.pow(1/state.density,.29)),rawPoints:state.rawPoints,dpr:devicePixelRatio||1});
+  const stats=state.renderer.draw(state.camera,{...currentDrawOptions(),showSelection:true});
   const cpu=performance.now()-start;state.cpu=state.cpu?state.cpu*.9+cpu*.1:cpu;metrics(stats,now);
  }catch(e){fail('The GPU could not finish drawing this scene: '+e.message,'Renderer stopped');return;}
  if(state.overlay)updateAxis();state.frame=requestAnimationFrame(animate);state.active=true;
@@ -73,20 +88,20 @@ function animate(now){
 function startLoop(){if(state.active||state.failed||state.capturing||!state.renderer||document.hidden)return;state.lastTime=0;state.active=true;state.frame=requestAnimationFrame(animate);}
 let atrium=null;
 function loadAtrium(){
- const ticket=++state.loadTicket;$('loading').hidden=false;regression?.refresh();
+ const ticket=++state.loadTicket;$('loading').hidden=false;setInteractive(false);
  // Yield once so the loading overlay paints before procedural generation and buffer upload.
  requestAnimationFrame(()=>{if(ticket!==state.loadTicket)return;try{atrium??=buildAtriumScene();installScene(atrium,'Atrium Study.',true);startLoop();notice('Original synthetic scene loaded.');}catch(e){fail('The original scene could not initialize: '+e.message,'Scene loading failed');}});
 }
 async function importPly(file){
  if(!file)return;if(file.size>MAX_PLY_BYTES){notice('Choose a PLY under 32 MiB.',true);$('import-ply').value='';return;}
  if(!state.renderer){notice('Interactive import requires WebGL2.',true);$('import-ply').value='';return;}
- const ticket=++state.loadTicket;$('loading').hidden=false;regression?.refresh();
- try{const scene=parsePly(await file.arrayBuffer());if(ticket!==state.loadTicket)return;installScene(scene,file.name.slice(0,100),false);startLoop();notice(fmt(scene.count)+(scene.trained?' oriented Gaussians imported. DC color only.':' local points imported.')+' No cloud upload.');}
+ const ticket=++state.loadTicket;$('loading').hidden=false;setInteractive(false);
+ try{const scene=parsePly(await file.arrayBuffer());if(ticket!==state.loadTicket||!editorUI?.canReplace())return;installScene(scene,file.name.slice(0,100),false);startLoop();notice(fmt(scene.count)+(scene.trained?' oriented Gaussians imported. DC color only.':' local points imported.')+' No cloud upload.');}
  catch(e){if(ticket===state.loadTicket)notice(e.message||'Invalid PLY.',true);}
- finally{if(ticket===state.loadTicket){$('loading').hidden=true;$('import-ply').value='';regression?.refresh();}}
+ finally{if(ticket===state.loadTicket){$('loading').hidden=true;$('import-ply').value='';setInteractive(!!state.renderer&&!state.failed);}}
 }
 $('import-ply').addEventListener('change',()=>importPly($('import-ply').files?.[0]));
-$('load-scene').addEventListener('click',()=>{if(state.renderer)loadAtrium();else notice('Atrium static reference is already shown.',true);});
+$('load-scene').addEventListener('click',()=>{if(state.renderer&&editorUI?.canReplace())loadAtrium();else if(!state.renderer)notice('Atrium static reference is already shown.',true);});
 $('density').addEventListener('input',e=>{state.density=Number(e.target.value)/100;state.renderer?.setDensity(state.density);syncControls();});
 $('footprint').addEventListener('input',e=>{state.footprint=Number(e.target.value)/100;syncControls();});
 for(const b of $('quality').querySelectorAll('button'))b.addEventListener('click',()=>{state.quality=b.dataset.quality;state.scale=qualityScales[state.quality];syncControls();});
@@ -95,8 +110,9 @@ $('orbit-toggle').addEventListener('click',()=>{state.auto=!state.auto;syncContr
 $('overlay-toggle').addEventListener('click',()=>{state.overlay=!state.overlay;syncControls();});
 $('reset-camera').addEventListener('click',()=>{resetView();state.auto=false;syncControls();});
 canvas.addEventListener('contextmenu',e=>e.preventDefault());
-canvas.addEventListener('pointerdown',e=>{if(state.failed||state.capturing)return;canvas.setPointerCapture(e.pointerId);state.pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,pan:e.shiftKey||e.button===1||e.button===2});state.auto=false;syncControls();});
+canvas.addEventListener('pointerdown',e=>{if(state.failed||state.capturing)return;canvas.setPointerCapture(e.pointerId);state.auto=false;syncControls();if(editorUI?.begin(e)){e.preventDefault();return;}state.pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,pan:e.shiftKey||e.button===1||e.button===2});state.auto=false;syncControls();});
 canvas.addEventListener('pointermove',e=>{
+ if(editorUI?.move(e))return;
  const current=state.pointers.get(e.pointerId);if(!current||state.capturing)return;
  const dx=e.clientX-current.x,dy=e.clientY-current.y;
  if(state.pointers.size===2){const other=[...state.pointers.entries()].find(([id])=>id!==e.pointerId)?.[1];
@@ -104,7 +120,7 @@ canvas.addEventListener('pointermove',e=>{
  }else state.camera=current.pan||e.shiftKey?pan(state.camera,dx,dy,canvas.clientHeight):orbit(state.camera,dx,dy);
  current.x=e.clientX;current.y=e.clientY;
 });
-for(const ev of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(ev,e=>state.pointers.delete(e.pointerId));
+for(const ev of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(ev,e=>{editorUI?.end(e,ev!=='pointerup');state.pointers.delete(e.pointerId);});
 canvas.addEventListener('wheel',e=>{if(state.failed||state.capturing)return;e.preventDefault();state.camera=zoom(state.camera,clamp(e.deltaY,-400,400));},{passive:false});
 canvas.addEventListener('keydown',e=>{
  if(state.failed||state.capturing)return;
@@ -127,6 +143,7 @@ async function captureCurrent(signal,onProgress,cameraFrame){
   state.capturing=false;resetStats();syncControls();setInteractive(!!state.renderer&&!state.failed);startLoop();
  }
 }
+editorUI=setupEditorUI({canvas,getRenderer:()=>state.renderer,getCamera:()=>state.camera,getDrawOptions:currentDrawOptions,applyScene:applyEditedScene,notice});
 regression=setupRegressionLab({canCapture,capture:captureCurrent});
 syncControls();
 requestAnimationFrame(()=>{

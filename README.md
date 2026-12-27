@@ -2,15 +2,15 @@
 
 # Splatfield
 
-**The local-first regression lab for Gaussian splat rendering.**
+**A local Gaussian splat editor and reproducible rendering lab.**
 
 [![Splatfield CI](https://github.com/revankarsushant46-cyber/splatfield/actions/workflows/ci.yml/badge.svg)](https://github.com/revankarsushant46-cyber/splatfield/actions/workflows/ci.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-654f76)](LICENSE)
 [![Node.js 20+](https://img.shields.io/badge/Node.js-20%2B-657485)](package.json)
 
-Inspect the scene. Capture a baseline. Prove the tradeoff.
+Inspect the scene. Edit locally. Compare the tradeoff.
 
-[Quick start](#start) · [Regression workflows](#regression-lab-v042) · [Repeat-run suites](#repeat-run-regression-suites) · [Self-hosting](#self-hosting) · [Tests](#tests)
+[Quick start](#start) · [Editing](#editor-workstation) · [Regression workflows](#regression-lab-v042) · [Repeat-run suites](#repeat-run-regression-suites) · [Self-hosting](#self-hosting) · [Tests](#tests)
 
 </div>
 
@@ -18,19 +18,21 @@ Inspect the scene. Capture a baseline. Prove the tradeoff.
 
 <sub>Original procedural atrium, CPU-projected reference used when WebGL2 is unavailable. This is not a live GPU screenshot or benchmark result.</sub>
 
-Splatfield is an offline **experimental Gaussian rendering and performance regression laboratory**. Orbit an original procedural scene, import supported local PLY assets, explore output quality and runtime tradeoffs, then compare independently collected renderer captures using reproducible CI gates.
+Splatfield is an offline **experimental Gaussian rendering and performance regression laboratory**. Orbit an original procedural scene, import supported local PLY assets, select and edit the visible geometry, export an edited PLY, and compare independently collected renderer captures using reproducible CI gates.
 
 | Studio | Evidence | Deployment |
 | --- | --- | --- |
 | WebGL2 anisotropic splats, orbit / pan / zoom, PLY imports | Fixed-camera baseline/candidate capture, 3–9 run suites, budget gates, JSON/HTML export | Zero-runtime-dependency static host, explicit binding, health endpoint, non-root container |
-| Scene density, footprint and render-resolution controls | Frame intervals, CPU submission, optional complete GPU timing, coarse image differences | All rendering and comparison stay in the browser or local CLI; no account or upload API |
+| Stable-ID GPU picking, box selection, affine Gaussian editing and bounded undo/redo | Frame intervals, CPU submission, optional complete GPU timing, coarse image differences | All rendering and comparison stay in the browser or local CLI; no account or upload API |
 
 ### How it fits together
 
 ```mermaid
 flowchart LR
   A["Local PLY or procedural scene"] --> B["Normalize and pack"]
-  B --> C["WebGL2 instanced Gaussian renderer"]
+  B --> X["Local edit document + undo history"]
+  X --> C["WebGL2 instanced Gaussian renderer"]
+  X --> Y["Edited PLY export"]
   C --> D["Fixed orbit capture"]
   D --> E["Capture JSON / repeat suite"]
   E --> F["Browser or CLI gate"]
@@ -70,6 +72,17 @@ docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
 
 Open http://127.0.0.1:4174. The container runs as an unprivileged user and serves `GET /healthz`. Use `HOST=0.0.0.0 PORT=4174 node serve.mjs` only when intentionally binding outside loopback (for example within a container). Public traffic should terminate HTTPS at a reverse proxy. See [production deployment and limits](docs/production.md). Serving the contents of `web/` from your own static host is also supported; replicate the documented security headers.
 
+## Editor workstation
+
+- **Select (S)** uses the actual GPU splat rasterization and current submitted draw order for point picking. **Box (B)** selects submitted splat centers across depth; it is not an occlusion mask. Shift adds, Alt subtracts, Ctrl/⌘ toggles a selection. **Orbit (V)** returns to navigation.
+- **Move (G)** translates the selected centers in the camera-target plane on pointer release. The inspector provides exact numeric translation, positive scale and X→Y→Z extrinsic rotation, centered on the selected geometry by default. Affine shape edits transform the covariance, not just the point positions.
+- Recolor and set opacity, hide/show points, or delete a selection; at least one visible point remains. Undo and redo restore document data and selection with bounded sparse history. Local rendering uploads changed scene buffers once per edit, not once per animation frame.
+- Export the visible edited core as binary PLY. Hidden/deleted points are not included. Anisotropic edits export covariance as degree-zero 3DGS scale/quaternion/color/opacity. Higher-order SH, source-world registration and original authoring metadata are **not restored**. Re-import normalizes the scene bounds again; the export is a baked renderable asset, not a full editor session.
+
+**Review cycle:** capture a baseline in Regression lab, make a local edit, then capture the edited candidate using the matched baseline camera. Selection highlight is excluded from capture. A deliberately changed scene has a different fingerprint; this is an edited-asset comparison, not an isolated renderer performance claim. The existing timing, camera and suite integrity gates remain unchanged.
+
+See [editor architecture, fidelity and limits](docs/editor.md).
+
 ## Controls
 
 - Mouse/touch: drag to orbit; Shift-drag/right-drag to pan; wheel or two-finger pinch to zoom.
@@ -101,7 +114,7 @@ Run repeatable, local baseline/candidate captures from the **Regression lab** in
 
 The fixed orbit-v1 protocol runs 12 warm-up frames, then measures 60 actual animation-frame intervals and JavaScript submission samples at an 800 × 450 logical viewport (DPR 1; render scale is configurable). GPU execution samples are obtained asynchronously using `EXT_disjoint_timer_query_webgl2` when supported, never invented. The three image snapshots at frames 0, 20 and 40 are captured separately from the timed pass, composited against a fixed background and downsampled to 32 × 32 RGBA. The reported image metric is normalized mean absolute RGB error; it is not a perceptual metric or a ground-truth reconstruction score.
 
-Compare saved captures in the browser even when WebGL2 is not available. Environment IDs and capture protocols must match, but identical IDs cannot prove hardware equivalence. Run both captures in the foreground on the same device and browser under similar load. The baseline orbit defaults to framing relative to its scene bounds. New captures record the concrete `scene.cameraFrame` (`target` and `distance` in renderer scene coordinates). **Match baseline camera** is enabled by default for candidate capture when a baseline frame is available, including imported baselines; deselect it to use candidate auto-framing. Capture baseline first for an exact matching path. If recorded frames differ, cross-variant image gates become unavailable and the result fails, even if the images appear similar; computed MAE remains visible as diagnostic data. Legacy JSON without a frame stays comparable with an explicit alignment warning. Matching a camera does not align raw input PLY coordinates: imports are normalized individually, so spatial registration of optimized assets remains the developer's responsibility. This first capture path uses Splatfield's own renderer; other applications can export the documented schema, but Spark/SuperSplat adapters are not implemented yet. Use the repeated-run suite CLI below to aggregate independent captures and explicitly gate instability.
+Compare saved captures in the browser even when WebGL2 is not available. Environment IDs and capture protocols must match, but identical IDs cannot prove hardware equivalence. Run both captures in the foreground on the same device and browser under similar load. The baseline orbit defaults to framing relative to its scene bounds. New captures record the concrete `scene.cameraFrame` (`target` and `distance` in renderer scene coordinates). **Match baseline camera** is enabled by default for candidate capture when a baseline frame is available, including imported baselines; deselect it to use candidate auto-framing. Capture baseline first for an exact matching path. If recorded frames differ, cross-variant image gates become unavailable and the result fails, even if the images appear similar; computed MAE remains visible as diagnostic data. Legacy JSON without a frame stays comparable with an explicit alignment warning. Matching a camera does not align raw input PLY coordinates: imports are normalized individually, so spatial registration of optimized assets remains the developer's responsibility. Capture can use the original or edited visible scene. This path uses Splatfield's own renderer; other applications can export the documented schema, but Spark/SuperSplat adapters are not implemented yet. Use the repeated-run suite CLI below to aggregate independent captures and explicitly gate instability.
 
 ### Command-line regression gate
 
@@ -165,7 +178,7 @@ Checks the actual HTTP server, compression, conditional caching, request rejecti
 
 ### Actual browser smoke
 
-Requires Node 22+ and a local Google Chrome executable. The smoke starts an isolated temporary Chrome profile with SwiftShader (software WebGL2), loads the real static host, imports the original PLY fixture, checks invalid-file rejection, captures real local baseline/candidate runs, validates browser downloads, compares their report to the CLI comparison core and verifies cancellation. It does not assert frame throughput or latency on CI's software graphics.
+Requires Node 22+ and a local Google Chrome executable. The smoke starts an isolated temporary Chrome profile with SwiftShader (software WebGL2), loads the real static host, imports the original PLY fixture, checks invalid-file rejection, captures real local baseline/candidate runs, validates browser downloads, compares their report to the CLI comparison core, verifies cancellation and exercises actual GPU picking, edit/history/export, selection-free capture and matched-camera edited comparison. It does not assert frame throughput or latency on CI's software graphics.
 
 ```sh
 CHROME_BIN=google-chrome npm run browser:smoke
