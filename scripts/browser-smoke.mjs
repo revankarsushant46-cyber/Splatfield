@@ -341,13 +341,17 @@ try{
  assert(editedCapture.scene.editorLineage.revision>0);
  assert.deepEqual(editedCapture.scene.cameraFrame,originalQuality.scene.cameraFrame);
  assert.deepEqual(editedCapture.settings,originalQuality.settings);
+ await evaluate(d('reg-edit-budget-region')+".value='0.025'");
  await click('regression-compare');
  await waitFor(()=>evaluate('!'+d('regression-result')+'.hidden'),'edit-specific quality comparison rendered');
  const quality=await download('regression-json','splatfield-edit-comparison.json');
  const expectedQuality=compareEditQuality(originalQuality,editedCapture,quality.budgets);
  assert.deepEqual(quality,expectedQuality);
  assert.equal(quality.schema,'splatfield.edit-quality-report.v1');
- assert.deepEqual(quality.checks.map(c=>c.key),['imageMean','imageWorst']);
+ assert.deepEqual(quality.checks.map(c=>c.key),['imageMean','imageWorst','imageRegion']);
+ assert.equal(quality.budgets.maxRegionMAE,0.025);
+ assert.match(await stateText('regression-image-note'),/worst 8×8 region/);
+ if(quality.metrics.image.worstRegion.mae>0)assert.equal(await evaluate("document.querySelectorAll('[aria-label*=\"outlined worst local region\"]').length"),2);
  assert.equal(quality.metrics.points.retainedPct,100);
  const qualityCli=fileURLToPath(new URL('../cli/edit-quality.mjs',import.meta.url));
  const cliReport=join(profile,'edit-cli-report.json'),cliBudgets=join(profile,'edit-cli-budgets.json');

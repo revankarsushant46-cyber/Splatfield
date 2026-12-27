@@ -50,10 +50,15 @@ function download(name,text,type){
  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
 }
 function captureJson(name,capture){download('splatfield-'+name+'.json',JSON.stringify(capture,null,2),'application/json');}
-function makeImage(snapshot,size,label){
+function makeImage(snapshot,size,label,region=null){
  const canvas=element('canvas');canvas.width=canvas.height=size;
  canvas.setAttribute('role','img');canvas.setAttribute('aria-label',label);
  const ctx=canvas.getContext('2d');ctx.putImageData(new ImageData(new Uint8ClampedArray(snapshot.rgba),size,size),0,0);
+ if(region){
+  // Annotation affects only displayed pixels, never the capture or its metrics.
+  ctx.strokeStyle='#000';ctx.lineWidth=1.5;ctx.strokeRect(region.x+.25,region.y+.25,region.size-.5,region.size-.5);
+  ctx.strokeStyle='#fff';ctx.lineWidth=.65;ctx.strokeRect(region.x+.25,region.y+.25,region.size-.5,region.size-.5);
+ }
  return canvas;
 }
 function buildSnapshotStrip(report,baseline,candidate,labels=['Baseline','Candidate']){
@@ -66,7 +71,8 @@ function buildSnapshotStrip(report,baseline,candidate,labels=['Baseline','Candid
   const pair=element('div',undefined,'reg-snapshot-pair');
   for(const [capture,name] of [[baseline,labels[0]],[candidate,labels[1]]]){
    const snap=capture.snapshots.find(v=>v.frame===info.frame),figure=element('figure');
-   figure.append(makeImage(snap,capture.protocol.snapshotSize,name+' frame '+info.frame),element('figcaption',name));pair.append(figure);
+   const worst=report.metrics.image.worstRegion,region=worst?.frame===info.frame&&worst.mae>0?worst:null;
+   figure.append(makeImage(snap,capture.protocol.snapshotSize,name+' frame '+info.frame+(region?', outlined worst local region':''),region),element('figcaption',name+(region?' · region outlined':'')));pair.append(figure);
   }
   section.append(pair);strip.append(section);
  }
@@ -122,7 +128,7 @@ function displayEditReport(report,baseline,candidate){
   if(c.detail)body.append(element('p',c.detail));
   li.append(element('span',c.status==='pass'?'Pass':c.status==='fail'?'Fail':'Unavailable','reg-check-token '+c.status),body);checks.append(li);
  }
- $('regression-image-note').textContent='Matched camera samples · mean '+percent(m.image.meanMAE*100)+' · worst frame '+m.image.worstFrame+' ('+percent(m.image.worstMAE*100)+'). These small color samples do not prove perceptual equivalence or quality across every viewpoint.';
+ $('regression-image-note').textContent='Matched camera samples · mean '+percent(m.image.meanMAE*100)+' · worst frame '+m.image.worstFrame+' ('+percent(m.image.worstMAE*100)+') · worst 8×8 region '+percent(m.image.worstRegion.mae*100)+' at frame '+m.image.worstRegion.frame+' (x '+m.image.worstRegion.x+', y '+m.image.worstRegion.y+' in snapshot). These small color samples do not prove perceptual equivalence or quality across every viewpoint.';
  const warnings=$('regression-warnings');warnings.replaceChildren();for(const w of report.warnings||[])warnings.append(element('li',w));warnings.hidden=!warnings.childElementCount;
  buildSnapshotStrip(report,baseline,candidate,['Original','Edited']);
  $('regression-result').hidden=false;
@@ -131,7 +137,7 @@ export function setupRegressionLab({canCapture,capture}){
  const dialog=$('regression-dialog'),workspaces={single:{baseline:null,candidate:null},suite:{baseline:null,candidate:null},edit:{baseline:null,candidate:null}};
  const budgetInputs={maxFrameP95RegressionPct:'reg-budget-frame',maxCpuP95RegressionPct:'reg-budget-cpu',maxStorageRegressionPct:'reg-budget-storage',maxImageMAE:'reg-budget-image',maxGpuP95RegressionPct:'reg-budget-gpu'};
  const suiteInputs={maxFrameP95SpreadPct:'reg-budget-frame-spread',maxCpuP95SpreadPct:'reg-budget-cpu-spread',maxImageRepeatabilityMAE:'reg-budget-image-repeat',maxWorstFrameMAE:'reg-budget-image-worst'};
- const editInputs={maxImageMAE:'reg-edit-budget-image',maxWorstFrameMAE:'reg-edit-budget-worst'};
+ const editInputs={maxImageMAE:'reg-edit-budget-image',maxWorstFrameMAE:'reg-edit-budget-worst',maxRegionMAE:'reg-edit-budget-region'};
  const normalFootnote=$('regression-footnote').textContent;
  let controller=null,report=null,loading=false,mode='single',normalCameraLock=true;
  const slots=()=>workspaces[mode],busy=()=>!!controller||loading;
@@ -146,7 +152,7 @@ export function setupRegressionLab({canCapture,capture}){
   $('reg-suite-budgets').hidden=!isSuite;
   $('reg-performance-budgets').hidden=isEdit;$('reg-edit-budgets').hidden=!isEdit;$('reg-edit-guide').hidden=!isEdit;
   $('regression-title').textContent=isEdit?'Edit quality lab':'Regression lab';$('regression-subtitle').textContent=isEdit?'Compare an original scene and its edited variant at the same full-density view settings.':'Record the same orbit and compare actual rendering measurements.';
-  $('budget-title').textContent=isEdit?'Visual quality budgets':'Regression budgets';$('reg-budget-copy').textContent=isEdit?'Set the allowed normalized mean and worst-frame image error. 0 means identical samples.':'Maximum allowed increase vs. baseline. A blank GPU threshold is optional.';
+  $('budget-title').textContent=isEdit?'Visual quality budgets':'Regression budgets';$('reg-budget-copy').textContent=isEdit?'Set mean and worst-frame error limits; optionally gate concentrated errors in an 8×8 window. 0 means identical samples.':'Maximum allowed increase vs. baseline. A blank GPU threshold is optional.';
   $('regression-result-title').textContent=isEdit?'Edit quality report':'Comparison report';$('reg-table-baseline').textContent=isEdit?'Original':'Baseline';$('reg-table-candidate').textContent=isEdit?'Edited':'Candidate';$('reg-table-change').textContent=isEdit?'Diagnostic':'Change';
   for(const key of ['baseline','candidate']){
    const slot=slots()[key],meta=$('reg-'+key+'-meta'),label=$('reg-'+key+'-state'),first=isSuite?slot?.runs[0]:slot;
@@ -176,7 +182,7 @@ export function setupRegressionLab({canCapture,capture}){
   $('regression-footnote').textContent=isEdit?'The candidate uses the original camera frame, same renderer, footprint and scale at full Gaussian density. Image MAE is a coarse sampled color difference, not a perceptual score or guarantee of fidelity. Storage is an estimate, not total VRAM; timing is descriptive and does not determine this verdict. Nothing leaves this browser unless you export it.':normalFootnote;
  };
  for(const [key,id] of Object.entries({...budgetInputs,...suiteInputs}))$(id).value=SUITE_BUDGETS[key]??'';
- for(const [key,id] of Object.entries(editInputs))$(id).value=DEFAULT_EDIT_BUDGETS[key];
+ for(const [key,id] of Object.entries(editInputs))$(id).value=DEFAULT_EDIT_BUDGETS[key]??'';
  for(const next of ['single','suite','edit'])$('reg-mode-'+next).addEventListener('click',()=>{
   if(busy()||mode===next)return;if(next==='edit')normalCameraLock=$('reg-lock-camera').checked;else if(mode==='edit')$('reg-lock-camera').checked=normalCameraLock;
   mode=next;invalidate();refresh();status(mode==='edit'?'Edit quality workspace. Capture the unchanged original before editing, or import compatible captures.':mode==='suite'?'Repeated-run workspace. Capture or import each variant.':'Single-capture workspace.');
@@ -218,7 +224,7 @@ export function setupRegressionLab({canCapture,capture}){
    const isSuite=mode==='suite',isEdit=mode==='edit',budgets={};
    for(const [key,id] of Object.entries(isEdit?editInputs:isSuite?{...budgetInputs,...suiteInputs}:budgetInputs)){
     const node=$(id);
-    if(node.value===''&&key==='maxGpuP95RegressionPct'){budgets[key]=null;continue;}
+    if(node.value===''&&(key==='maxGpuP95RegressionPct'||key==='maxRegionMAE')){budgets[key]=null;continue;}
     if(node.value===''||!node.checkValidity())throw new Error('Enter a valid nonnegative threshold for each required budget.');
     budgets[key]=Number(node.value);
    }

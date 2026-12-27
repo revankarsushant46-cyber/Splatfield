@@ -112,3 +112,34 @@ test('edit workspace rejects unsuitable slots before accepting original or candi
  const legacy=clone(original);delete legacy.scene.editorLineage;
  assert.throws(()=>validateEditSlot(legacy,'baseline'),/no editor lineage/);
 });
+
+test('overlapping region gate catches a local defect missed by global frame budgets',()=>{
+ const {original,edited}=fixture();
+ edited.snapshots=structuredClone(original.snapshots);
+ // 8×8 change deliberately straddles the old non-overlapping tile boundaries.
+ for(let y=5;y<13;y++)for(let x=6;x<14;x++){const i=(y*32+x)*4;edited.snapshots[1].rgba[i]=255;edited.snapshots[1].rgba[i+1]=255;edited.snapshots[1].rgba[i+2]=255;}
+ const ungated=compareEditQuality(original,edited,{maxImageMAE:.03,maxWorstFrameMAE:.06});
+ assert.equal(ungated.passed,true);
+ const gated=compareEditQuality(original,edited,{...DEFAULT_EDIT_BUDGETS,maxRegionMAE:.3});
+ assert.equal(gated.passed,false);assert.equal(gated.checks.at(-1).key,'imageRegion');
+ assert.deepEqual(gated.metrics.image.worstRegion,{frame:20,x:6,y:5,size:8,mae:(245+205+135)/(3*255)});
+ assert.match(editQualityReportHtml(gated),/Worst 8×8 region: frame 20/);
+});
+test('summed-area search agrees with independent brute-force windows and alpha compositing',()=>{
+ const {original,edited}=fixture();let seed=1234;
+ const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)>>>24);
+ for(let frame=0;frame<3;frame++)for(let i=0;i<4096;i++){original.snapshots[frame].rgba[i]=random();edited.snapshots[frame].rgba[i]=random();}
+ const report=compareEditQuality(original,edited),bg=original.protocol.background;
+ for(let f=0;f<3;f++){
+  const a=original.snapshots[f].rgba,b=edited.snapshots[f].rgba;let best=-1,bx=0,by=0;
+  for(let y=0;y<=24;y++)for(let x=0;x<=24;x++){
+   let sum=0;for(let yy=y;yy<y+8;yy++)for(let xx=x;xx<x+8;xx++){
+    const i=(yy*32+xx)*4;
+    for(let c=0;c<3;c++)sum+=Math.abs((a[i+c]-bg[c])*a[i+3]-(b[i+c]-bg[c])*b[i+3]);
+   }
+   if(sum>best){best=sum;bx=x;by=y;}
+  }
+  assert.deepEqual(report.metrics.image.regions[f],{frame:original.snapshots[f].frame,x:bx,y:by,size:8,mae:best/(64*3*255*255)});
+ }
+ assert.throws(()=>compareEditQuality(original,edited,{...DEFAULT_EDIT_BUDGETS,maxRegionMAE:1.01}),/between 0 and 1/);
+});
