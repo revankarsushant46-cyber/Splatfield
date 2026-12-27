@@ -67,4 +67,13 @@ jobs:
           export CHROME_BIN="$(command -v google-chrome)"
           test -n "$CHROME_BIN"
           "$CHROME_BIN" --version
-          SPLATFIELD_CI_NO_SANDBOX=1 npm run browser:smoke
+          mkdir -p "$RUNNER_TEMP/splatfield-shots"
+          SPLATFIELD_SCREENSHOTS_DIR="$RUNNER_TEMP/splatfield-shots" SPLATFIELD_CI_NO_SANDBOX=1 npm run browser:smoke
+      - name: Preserve synthetic studio visual checks
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-visual-checks
+          path: ${{ runner.temp }}/splatfield-shots
+          if-no-files-found: warn
+          retention-days: 7
