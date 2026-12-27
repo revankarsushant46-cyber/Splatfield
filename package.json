@@ -1,6 +1,6 @@
 {
   "name": "splatfield",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "private": true,
   "type": "module",
   "description": "Local Gaussian splat editor and performance regression laboratory",
@@ -10,7 +10,7 @@
   "scripts": {
     "start": "node serve.mjs",
     "test": "node --test",
-    "check": "node --check web/app.mjs && node --check web/renderer.mjs && node --check web/scene.mjs && node --check web/math.mjs && node --check web/ply.mjs && node --test && node --check web/regression-capture.mjs && node --check web/regression-ui.mjs && node --check web/regression-compare.mjs && node --check cli/compare.mjs && node --check web/regression-suite.mjs && node --check cli/suite.mjs && node --check cli/io.mjs && node --check serve.mjs && node --check scripts/browser-smoke.mjs && node --check web/editor.mjs && node --check web/editor-export.mjs && node --check web/editor-ui.mjs && node --check web/edit-quality.mjs && node --check cli/edit-quality.mjs && node --check web/editor-project.mjs",
+    "check": "node --check web/app.mjs && node --check web/renderer.mjs && node --check web/scene.mjs && node --check web/math.mjs && node --check web/ply.mjs && node --test && node --check web/regression-capture.mjs && node --check web/regression-ui.mjs && node --check web/regression-compare.mjs && node --check cli/compare.mjs && node --check web/regression-suite.mjs && node --check cli/suite.mjs && node --check cli/io.mjs && node --check serve.mjs && node --check scripts/browser-smoke.mjs && node --check web/editor.mjs && node --check web/editor-export.mjs && node --check web/editor-ui.mjs && node --check web/edit-quality.mjs && node --check cli/edit-quality.mjs && node --check web/editor-project.mjs && node --check web/pane-layout.mjs",
     "compare": "node cli/compare.mjs",
     "suite": "node cli/suite.mjs",
     "browser:smoke": "node scripts/browser-smoke.mjs",

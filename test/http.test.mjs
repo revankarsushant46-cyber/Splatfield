@@ -45,12 +45,12 @@ test('real static HTTP routes, health, security headers, HEAD and safe request r
  assert.equal(app.headers['cross-origin-resource-policy'],'same-origin');
  assert.match(app.headers['permissions-policy'],/camera=\(\)/);
  assert.equal(Number(app.headers['content-length']),app.body.length);
- for(const file of ['/index.html','/app.css','/app.mjs','/scene.mjs','/math.mjs','/renderer.mjs','/ply.mjs','/atrium-reference.png','/regression-ui.mjs','/regression-capture.mjs','/regression-compare.mjs','/regression-suite.mjs','/editor.mjs','/editor-export.mjs','/editor-ui.mjs','/edit-quality.mjs','/editor-project.mjs','/space-grotesk.ttf','/space-grotesk-OFL.txt','/oxanium.ttf','/oxanium-OFL.txt']){
+ for(const file of ['/index.html','/app.css','/app.mjs','/scene.mjs','/math.mjs','/renderer.mjs','/ply.mjs','/atrium-reference.png','/regression-ui.mjs','/regression-capture.mjs','/regression-compare.mjs','/regression-suite.mjs','/editor.mjs','/editor-export.mjs','/editor-ui.mjs','/edit-quality.mjs','/editor-project.mjs','/pane-layout.mjs','/space-grotesk.ttf','/space-grotesk-OFL.txt','/syne.ttf','/syne-OFL.txt']){
   const r=await request(url+file);assert.equal(r.status,200,file);assert.ok(r.body.length>0,file);
  }
  const font=await request(url+'/space-grotesk.ttf');assert.equal(font.headers['content-type'],'font/ttf');assert.match(app.headers['content-security-policy'],/font-src 'self'/);assert.match(app.body.toString(),/font-src 'self'/);
  assert.match((await request(url+'/space-grotesk-OFL.txt')).body.toString(),/SIL OPEN FONT LICENSE/);
- assert.equal((await request(url+'/oxanium.ttf')).headers['content-type'],'font/ttf');assert.match((await request(url+'/oxanium-OFL.txt')).body.toString(),/SIL OPEN FONT LICENSE/);
+ assert.equal((await request(url+'/syne.ttf')).headers['content-type'],'font/ttf');assert.match((await request(url+'/syne-OFL.txt')).body.toString(),/SIL OPEN FONT LICENSE/);
  const head=await request(url+'/',{method:'HEAD'});
  assert.equal(head.body.length,0);assert.equal(head.headers.etag,app.headers.etag);
  assert.equal(head.headers['content-length'],app.headers['content-length']);
