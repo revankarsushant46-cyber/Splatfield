@@ -54,3 +54,17 @@ jobs:
           test "$(docker exec splatfield-ci id -u)" != 0
           docker stop -t 7 splatfield-ci
           test "$(docker inspect --format '{{.State.ExitCode}}' splatfield-ci)" = 0
+  browser-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exercise real Chromium WebGL2 and downloaded reports
+        run: |
+          export CHROME_BIN="$(command -v google-chrome)"
+          test -n "$CHROME_BIN"
+          "$CHROME_BIN" --version
+          SPLATFIELD_CI_NO_SANDBOX=1 npm run browser:smoke

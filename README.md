@@ -161,7 +161,17 @@ Suite unit, browser-controller and CLI tests use explicitly synthetic fixtures, 
 npm run check
 ```
 
-Checks the actual HTTP server, compression, conditional caching, request rejection and graceful shutdown. GitHub Actions additionally builds and verifies the container image. The engine suite covers deterministic original scene generation, camera transforms, world/view-space covariance math, depth sorting, density, viewport limits, ordinary and canonical ASCII/binary PLY, invalid schemas, static HTTP routes, packing and mocked instancing including texture reuse and failed-import safety.
+Checks the actual HTTP server, compression, conditional caching, request rejection and graceful shutdown. GitHub Actions additionally builds and verifies the container image and runs the browser smoke below. The engine suite covers deterministic original scene generation, camera transforms, world/view-space covariance math, depth sorting, density, viewport limits, ordinary and canonical ASCII/binary PLY, invalid schemas, static HTTP routes, packing and mocked instancing including texture reuse and failed-import safety.
+
+### Actual browser smoke
+
+Requires Node 22+ and a local Google Chrome executable. The smoke starts an isolated temporary Chrome profile with SwiftShader (software WebGL2), loads the real static host, imports the original PLY fixture, checks invalid-file rejection, captures real local baseline/candidate runs, validates browser downloads, compares their report to the CLI comparison core and verifies cancellation. It does not assert frame throughput or latency on CI's software graphics.
+
+```sh
+CHROME_BIN=google-chrome npm run browser:smoke
+```
+
+The Linux CI uses the runner's Chrome executable and prints its version; restricted CI containers may require an explicitly enabled no-sandbox flag. Never run an unsandboxed browser on untrusted inputs or on a production host. User-specific real GPU performance still requires a physical device.
 
 Native offscreen shader integration (run in CI on Linux with Mesa/EGL and GLES3; optional locally):
 
