@@ -50,6 +50,74 @@ function copyMeta(scene){
  if(scene.target)meta.target=vec(scene.target,'Scene target');
  return meta;
 }
+// The CPU document and the browser worker use this same exact, compact
+// algorithm. Input IDs correspond to visible rows in stable source order.
+export function querySpatialSelection({positions,ids,colors},query){
+ if(!(ids instanceof Uint32Array)||ids.length<1||ids.length>EDITOR_LIMITS.points||!(positions instanceof Float32Array)||positions.length!==ids.length*3)throw new Error('Invalid spatial preview buffers.');
+ for(let i=0;i<ids.length;i++){
+  if(ids[i]>=EDITOR_LIMITS.points||i>0&&ids[i]<=ids[i-1])throw new Error('Spatial IDs must be ordered and unique.');
+  for(let k=0;k<3;k++)if(!Number.isFinite(positions[i*3+k])||Math.abs(positions[i*3+k])>EDITOR_LIMITS.coordinate)throw new Error('Invalid spatial preview coordinates.');
+ }
+ if(query?.kind==='radius')return radiusCandidates(positions,ids,query.radius,query.minNeighbors);
+ if(query?.kind==='voxel'){
+  if(!(colors instanceof Uint8Array)||colors.length!==ids.length*4)throw new Error('Invalid spatial preview colors.');
+  return voxelCandidates(positions,ids,colors,query.cellSize);
+ }
+ throw new Error('Unknown spatial preview operation.');
+}
+function voxelCandidates(positions,ids,colors,cellSize){
+ if(!Number.isFinite(cellSize)||cellSize<.0001||cellSize>1000000)throw new Error('Voxel size must be between 0.0001 and 1000000 scene units.');
+ const n=ids.length,order=Uint32Array.from({length:n},(_,i)=>i),keys=new Float64Array(n*3),candidates=new Uint32Array(n);
+ for(let i=0;i<n;i++)for(let k=0;k<3;k++)keys[i*3+k]=Math.floor(positions[i*3+k]/cellSize);
+ const compare=(a,b)=>keys[a*3]-keys[b*3]||keys[a*3+1]-keys[b*3+1]||keys[a*3+2]-keys[b*3+2];
+ order.sort((a,b)=>compare(a,b)||colors[b*4+3]-colors[a*4+3]||ids[a]-ids[b]);
+ let removed=0;
+ for(let i=1;i<n;i++)if(compare(order[i-1],order[i])===0)candidates[removed++]=ids[order[i]];
+ return candidates.subarray(0,removed).sort();
+}
+// Exact bounded Euclidean neighbor counts; see radius-outlier tests.
+function radiusCandidates(positions,ids,radius,minNeighbors){
+  if(!Number.isFinite(radius)||radius<0.0001||radius>1000000)throw new Error('Neighbor radius must be between 0.0001 and 1000000 scene units.');
+  if(!Number.isInteger(minNeighbors)||minNeighbors<1||minNeighbors>1024)throw new Error('Minimum neighbors must be an integer from 1 to 1024.');
+  const n=ids.length,p=positions;
+  if(n<=minNeighbors)return new Uint32Array(ids);
+  const order=Uint32Array.from({length:n},(_,i)=>i),bounds=new Float32Array(n*6);
+  // Each median is stored at its array offset; its left/right ranges are
+  // determined without node objects. Bounds are exact binary32 extrema.
+  function build(lo,hi,axis){
+   if(lo>=hi)return;
+   order.subarray(lo,hi).sort((a,c)=>p[a*3+axis]-p[c*3+axis]||a-c);
+   const m=(lo+hi)>>>1,next=(axis+1)%3,k=m*6,id=order[m]*3;
+   build(lo,m,next);build(m+1,hi,next);
+   const left=lo<m?((lo+m)>>>1)*6:-1,right=m+1<hi?((m+1+hi)>>>1)*6:-1;
+   for(let a=0;a<3;a++){
+    const v=p[id+a];bounds[k+a]=Math.min(v,left<0?v:bounds[left+a],right<0?v:bounds[right+a]);
+    bounds[k+3+a]=Math.max(v,left<0?v:bounds[left+3+a],right<0?v:bounds[right+3+a]);
+   }
+  }
+  build(0,n,0);
+  const r2=radius*radius,needed=minNeighbors+1,result=new Uint32Array(n);
+  let visits=0,removed=0;
+  for(let id=0;id<n;id++){
+   const x=p[id*3],y=p[id*3+1],z=p[id*3+2];let count=0;
+   function search(lo,hi){
+    if(lo>=hi||count>=needed)return;
+    if(++visits>20000000)throw new Error('Neighbor search exceeded its work budget. Try a smaller radius or fewer required neighbors.');
+    const m=(lo+hi)>>>1,k=m*6;
+    const dx=Math.max(bounds[k]-x,x-bounds[k+3],0),dy=Math.max(bounds[k+1]-y,y-bounds[k+4],0),dz=Math.max(bounds[k+2]-z,z-bounds[k+5],0);
+    if(dx*dx+dy*dy+dz*dz>r2)return;
+    const fx=Math.max(Math.abs(x-bounds[k]),Math.abs(x-bounds[k+3])),fy=Math.max(Math.abs(y-bounds[k+1]),Math.abs(y-bounds[k+4])),fz=Math.max(Math.abs(z-bounds[k+2]),Math.abs(z-bounds[k+5]));
+    if(fx*fx+fy*fy+fz*fz<=r2){count+=hi-lo;return;}
+    const i=order[m]*3,a=x-p[i],c=y-p[i+1],d=z-p[i+2];
+    if(a*a+c*c+d*d<=r2)count++;
+    search(lo,m);search(m+1,hi);
+   }
+   search(0,n);
+   if(count<needed)result[removed++]=ids[id];
+  }
+  return result.subarray(0,removed);
+ }
+
 export class SceneEditor {
  #buffers;#meta;#source;#explicitCov;#count;#counts;#selection=new Set();
  #undo=[];#redo=[];#historyBytes=0;#limitBytes;#limitEntries;
@@ -132,72 +200,13 @@ export class SceneEditor {
   if(next.size===this.#selection.size&&[...next].every(id=>this.#selection.has(id)))return false;
   this.#selection=next;return true;
  }
- // Preview a uniform spatial grid, never change selection or geometry.
- // One visible stable source ID per occupied cell survives: highest stored
- // opacity byte, then lowest stable ID. Signed floor is world-origin anchored.
- // Sorting compact indices gives deterministic O(N log N) time and O(N)
- // typed storage without retaining a string-key map for every occupied cell.
  voxelCandidates(cellSize){
-  if(!Number.isFinite(cellSize)||cellSize<.0001||cellSize>1000000)throw new Error('Voxel size must be between 0.0001 and 1000000 scene units.');
-  const n=this.#counts[VISIBLE],ids=new Uint32Array(n),order=new Uint32Array(n),keys=new Float64Array(n*3),candidates=new Uint32Array(n),b=this.#buffers;
-  let at=0;
-  for(let id=0;id<this.#count;id++)if(b.status[id]===VISIBLE){
-   ids[at]=id;order[at]=at;
-   for(let k=0;k<3;k++)keys[at*3+k]=Math.floor(b.positions[id*3+k]/cellSize);
-   at++;
-  }
-  const compare=(a,b)=>keys[a*3]-keys[b*3]||keys[a*3+1]-keys[b*3+1]||keys[a*3+2]-keys[b*3+2];
-  order.sort((a,j)=>compare(a,j)||b.colors[ids[j]*4+3]-b.colors[ids[a]*4+3]||ids[a]-ids[j]);
-  let removed=0;
-  for(let i=1;i<n;i++)if(compare(order[i-1],order[i])===0)candidates[removed++]=ids[order[i]];
-  return candidates.subarray(0,removed).sort();
+  const {scene,ids}=this.snapshot();
+  return querySpatialSelection({positions:scene.positions,ids,colors:scene.colors},{kind:'voxel',cellSize});
  }
- // Radius-outlier preview: exact Euclidean center-neighbor count, excluding
- // self. A balanced k-d tree with subtree AABBs prunes whole misses and counts
- // whole enclosed subtrees; search terminates early at the required count.
- // If an adversarial distribution exhausts the visit budget, throw rather
- // than provide partial or approximate candidates. No edits/selection change.
  radiusOutlierCandidates(radius,minNeighbors){
-  if(!Number.isFinite(radius)||radius<0.0001||radius>1000000)throw new Error('Neighbor radius must be between 0.0001 and 1000000 scene units.');
-  if(!Number.isInteger(minNeighbors)||minNeighbors<1||minNeighbors>1024)throw new Error('Minimum neighbors must be an integer from 1 to 1024.');
-  const n=this.#counts[VISIBLE],b=this.#buffers,p=b.positions,ids=new Uint32Array(n);
-  let at=0;for(let i=0;i<this.#count;i++)if(b.status[i]===VISIBLE)ids[at++]=i;
-  if(n<=minNeighbors)return ids;
-  const order=new Uint32Array(ids),bounds=new Float32Array(n*6);
-  // Each median is stored at its array offset; its left/right ranges are
-  // determined without node objects. Bounds are exact binary32 extrema.
-  function build(lo,hi,axis){
-   if(lo>=hi)return;
-   order.subarray(lo,hi).sort((a,c)=>p[a*3+axis]-p[c*3+axis]||a-c);
-   const m=(lo+hi)>>>1,next=(axis+1)%3,k=m*6,id=order[m]*3;
-   build(lo,m,next);build(m+1,hi,next);
-   const left=lo<m?((lo+m)>>>1)*6:-1,right=m+1<hi?((m+1+hi)>>>1)*6:-1;
-   for(let a=0;a<3;a++){
-    const v=p[id+a];bounds[k+a]=Math.min(v,left<0?v:bounds[left+a],right<0?v:bounds[right+a]);
-    bounds[k+3+a]=Math.max(v,left<0?v:bounds[left+3+a],right<0?v:bounds[right+3+a]);
-   }
-  }
-  build(0,n,0);
-  const r2=radius*radius,needed=minNeighbors+1,result=new Uint32Array(n);
-  let visits=0,removed=0;
-  for(const id of ids){
-   const x=p[id*3],y=p[id*3+1],z=p[id*3+2];let count=0;
-   function search(lo,hi){
-    if(lo>=hi||count>=needed)return;
-    if(++visits>20000000)throw new Error('Neighbor search exceeded its work budget. Try a smaller radius or fewer required neighbors.');
-    const m=(lo+hi)>>>1,k=m*6;
-    const dx=Math.max(bounds[k]-x,x-bounds[k+3],0),dy=Math.max(bounds[k+1]-y,y-bounds[k+4],0),dz=Math.max(bounds[k+2]-z,z-bounds[k+5],0);
-    if(dx*dx+dy*dy+dz*dz>r2)return;
-    const fx=Math.max(Math.abs(x-bounds[k]),Math.abs(x-bounds[k+3])),fy=Math.max(Math.abs(y-bounds[k+1]),Math.abs(y-bounds[k+4])),fz=Math.max(Math.abs(z-bounds[k+2]),Math.abs(z-bounds[k+5]));
-    if(fx*fx+fy*fy+fz*fz<=r2){count+=hi-lo;return;}
-    const i=order[m]*3,a=x-p[i],c=y-p[i+1],d=z-p[i+2];
-    if(a*a+c*c+d*d<=r2)count++;
-    search(lo,m);search(m+1,hi);
-   }
-   search(0,n);
-   if(count<needed)result[removed++]=id;
-  }
-  return result.subarray(0,removed);
+  const {scene,ids}=this.snapshot();
+  return querySpatialSelection({positions:scene.positions,ids},{kind:'radius',radius,minNeighbors});
  }
  // Moment-matched voxel fusion. One existing stable representative stays
  // visible per cell; its Gaussian fits the first and second moments of an

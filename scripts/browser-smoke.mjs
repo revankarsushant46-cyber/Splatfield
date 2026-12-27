@@ -509,11 +509,21 @@ try{
   if(neighbors<1)expectedOutliers.push(i);
  }
  await evaluate("document.querySelector('.radius-selection').open=true;"+d('outlier-radius')+".value='0.2';"+d('outlier-neighbors')+".value='1'");
+ await click('editor-clear-selection');
+ const initialSelection=await stateText('editor-selected');
+ // Start/cancel in the same turn (worker messages cannot interleave).
+ const pending=await evaluate("(()=>{"+d('editor-preview-outliers')+".click();const busy=!"+d('editor-preview-cancel')+".hidden&&"+d('open-regression')+".disabled;"+d('editor-preview-cancel')+".click();return {busy,cancelled:"+d('editor-preview-cancel')+".hidden}})()");
+ assert.deepEqual(pending,{busy:true,cancelled:true});
+ assert.equal(await stateText('editor-selected'),initialSelection);
+ await evaluate(d('editor-preview-outliers')+".click();"+d('editor-select-all')+".click()");
+ assert.match(await stateText('editor-preview-state'),/cancelled/);
+ assert.equal(await stateText('editor-selected'),'4');
  await click('editor-preview-outliers');
+ await waitFor(()=>evaluate(d('editor-preview-cancel')+'.hidden && '+d('editor-preview-state')+'.textContent.includes("candidates found")'),'radius worker result');
  assert.equal(await stateText('editor-selected'),String(expectedOutliers.length));
  assert.equal(await stateText('editor-visible'),'4');
  await evaluate("document.querySelector('.radius-selection').open=false");
- console.log('Radius neighbor selection checked on the visible fixture.');
+ console.log('Radius worker selection, cancellation and stale selection invalidation checked on the visible fixture.');
  // Actual voxel reduction preview changes selection only, then existing
  // reversible Hide commits selected candidates. Translate all visible
  // fixture points into the same positive cell to force a real reduction.
@@ -528,6 +538,7 @@ try{
  const desired=viewRows.count-keep.size;assert.equal(desired,3);
  await evaluate("document.querySelector('.voxel-selection').open=true;"+d('voxel-size')+".value='1000000'");
  await click('editor-preview-voxel');
+ await waitFor(()=>evaluate(d('editor-preview-cancel')+'.hidden && '+d('editor-preview-state')+'.textContent.includes("candidates found")'),'voxel worker result');
  assert.equal(await stateText('editor-selected'),String(desired));
  assert.equal(await stateText('editor-visible'),'4');
  await click('editor-hide');assert.equal(await stateText('editor-visible'),String(4-desired));

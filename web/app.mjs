@@ -197,7 +197,7 @@ function restoreGraphics(){
 }
 canvas.addEventListener('webglcontextrestored',()=>{if(state.capturing){state.restorePending=true;return;}restoreGraphics();});
 document.addEventListener('visibilitychange',()=>{if(document.hidden){regression?.cancel();cancelAnimationFrame(state.frame);state.frame=0;state.active=false;}else startLoop();});
-function canCapture(){return !!state.scene&&!!state.renderer&&!state.failed&&$('loading').hidden&&!document.hidden&&!editorUI?.isSaving();}
+function canCapture(){return !!state.scene&&!!state.renderer&&!state.failed&&$('loading').hidden&&!document.hidden&&!editorUI?.isSaving()&&!editorUI?.isPreviewing();}
 async function captureCurrent(signal,onProgress,cameraFrame){
  if(!canCapture()||state.capturing)throw new Error('A ready, visible GPU renderer is required to capture.');
  state.capturing=true;cancelAnimationFrame(state.frame);state.frame=0;state.active=false;state.pointers.clear();

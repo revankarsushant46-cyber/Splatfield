@@ -19,7 +19,7 @@ function vector(type){
  });
 }
 export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,applyScene,frameView,getAspect,notice}){
- let editor=null,enabled=false,allowFileExports=false,tool='orbit',gesture=null,savedRevision=0,savedSelection=new Uint32Array(),undoLabels=[],redoLabels=[],sourceName='Scene',sourceSynthetic=false,saveState='new',historyBase='Scene loaded',pendingSave=null;
+ let editor=null,enabled=false,allowFileExports=false,tool='orbit',gesture=null,savedRevision=0,savedSelection=new Uint32Array(),undoLabels=[],redoLabels=[],sourceName='Scene',sourceSynthetic=false,saveState='new',historyBase='Scene loaded',pendingSave=null,pendingPreview=null;
  const tools=[...document.querySelectorAll('.tool-button[data-tool]')];
  function sameSelection(a,b){return a.length===b.length&&a.every((id,i)=>id===b[i]);}
  function dirty(selection=editor?.selection(),stats=editor?.stats()){
@@ -80,12 +80,14 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
   $('editor-export').disabled=!filesReady;
   $('editor-save-project').disabled=!filesReady||!!pendingSave;
   // Don't begin a performance capture while async project encoding/hashing is pending.
-  $('open-regression').disabled=!!pendingSave;
+  $('open-regression').disabled=!!pendingSave||!!pendingPreview;
   $('editor-select-all').disabled=!ready||s.selected===s.visible;
   $('editor-clear-selection').disabled=!selected;
   $('editor-frame-selection').disabled=!selected;$('editor-frame-all').disabled=!ready;
-  $('voxel-size').disabled=!ready;$('editor-preview-voxel').disabled=!ready;$('editor-fuse-voxel').disabled=!ready;
-  for(const id of ['outlier-radius','outlier-neighbors','editor-preview-outliers'])$(id).disabled=!ready;
+  const previewReady=ready&&!pendingPreview&&!pendingSave;
+  for(const id of ['voxel-size','editor-preview-voxel','editor-fuse-voxel','outlier-radius','outlier-neighbors','editor-preview-outliers'])$(id).disabled=!previewReady;
+  $('editor-preview-cancel').hidden=!pendingPreview;
+  $('editor-preview-state').setAttribute('aria-busy',String(!!pendingPreview));
   $('editor-transform').disabled=!selected;
   $('editor-appearance').disabled=!selected;
   $('editor-hide').disabled=!selected||s.selected>=s.visible;
@@ -100,11 +102,13 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
  }
  function select(ids,mode='replace'){
   if(!enabled||!editor)return;
+  cancelPreview('Search cancelled by a new selection.');
   try{editor.select(ids,{mode});refresh();}
   catch(error){notice(error.message||'Selection failed.',true);}
  }
  function edit(label,action){
   if(!enabled||!editor)return false;
+  cancelPreview('Search cancelled before editing.');
   try{
    if(!editor.transact(action,applyScene)){notice('No changes to apply.');return false;}
    undoLabels.push(label);redoLabels=[];
@@ -114,6 +118,7 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
  }
  function history(direction){
   if(!enabled||!editor)return;
+  cancelPreview('Search cancelled before history change.');
   try {
    const changed=editor.transact(value=>direction==='undo'?value.undo():value.redo(),applyScene);
    if(!changed)return;
@@ -132,6 +137,7 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
  }
  async function saveProject(){
   if((!enabled&&!allowFileExports)||!editor||pendingSave)return;
+  cancelPreview('Search cancelled before saving.');
   // Capture the revision and selection before encoding. A subsequent edit or
   // project switch must never be declared saved by this earlier download.
   const request={editor,name:sourceName,synthetic:sourceSynthetic,revision:editor.stats().revision,selection:Uint32Array.from(editor.selection())};
@@ -154,24 +160,58 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
  $('editor-edit-tab').addEventListener('click',()=>setPanel(true));$('editor-render-tab').addEventListener('click',()=>setPanel(false));
  $('editor-select-all').addEventListener('click',()=>editor&&select(editor.snapshot().ids));
  $('editor-clear-selection').addEventListener('click',()=>select(new Uint32Array()));
+ function finishPreview(job,message){
+  if(pendingPreview!==job)return false;
+  pendingPreview=null;clearTimeout(job.timer);job.worker.terminate();$('editor-preview-state').textContent=message;refresh();return true;
+ }
+ function cancelPreview(message='Search cancelled.'){
+  if(pendingPreview)finishPreview(pendingPreview,message);
+ }
+ function startPreview(query){
+  if(!enabled||!editor||pendingPreview||pendingSave)return;
+  const target=editor,snapshot=target.snapshot(),positions=snapshot.scene.positions.slice(),ids=snapshot.ids.slice();
+  const colors=query.kind==='voxel'?snapshot.scene.colors.slice():undefined;
+  const worker=new Worker(new URL('./selection-worker.mjs',import.meta.url),{type:'module'});
+  const job={worker,target,revision:target.revision,timer:null};pendingPreview=job;
+  $('editor-preview-state').textContent='Searching locally…';refresh();
+  job.timer=setTimeout(()=>{if(finishPreview(job,'Search timed out.'))notice('Spatial search exceeded its time limit; try smaller inputs.',true);},60000);
+  worker.addEventListener('message',event=>{
+   if(pendingPreview!==job)return;
+   if(!enabled||editor!==target||target.revision!==job.revision){finishPreview(job,'Search cancelled; document changed.');return;}
+   const result=event.data;
+   if(!result?.ok||!(result.candidates instanceof Uint32Array)){
+    if(finishPreview(job,'Search failed.'))notice(result?.message||'Invalid spatial preview response.',true);
+    return;
+   }
+   try{
+    const candidates=result.candidates;
+    target.select(candidates);
+    finishPreview(job,number(candidates.length)+' candidates found.');
+    notice(query.kind==='voxel'?(candidates.length?number(candidates.length)+' thinning candidates selected; '+number(target.stats().visible-candidates.length)+' would remain. Hide to preview reduction, then undo if needed.':'No redundant centers in this voxel grid.'):(candidates.length?number(candidates.length)+' sparse centers selected; review before hiding.':'No centers fall below this neighbor threshold.'));
+   }catch(error){if(finishPreview(job,'Search failed.'))notice(error.message||'Invalid spatial preview selection.',true);}
+  });
+  worker.addEventListener('error',event=>{event.preventDefault();if(finishPreview(job,'Search failed.'))notice('The local selection worker could not run. Check browser worker support.',true);});
+  worker.addEventListener('messageerror',()=>{if(finishPreview(job,'Search failed.'))notice('The local selection worker response could not be decoded.',true);});
+  try{worker.postMessage({positions,ids,colors,query},[positions.buffer,ids.buffer,...(colors?[colors.buffer]:[])]);}
+  catch(error){finishPreview(job,'Search failed.');throw error;}
+ }
+ $('editor-preview-cancel').addEventListener('click',()=>cancelPreview());
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelPreview('Search cancelled in background.');});
+ window.addEventListener('pagehide',()=>cancelPreview());
  $('editor-preview-voxel').addEventListener('click',()=>{
   if(!enabled||!editor)return;
   try{
    const input=$('voxel-size');
    if(!input.checkValidity()||input.value.trim()==='')throw new Error('Enter a valid voxel size.');
-   const ids=editor.voxelCandidates(input.valueAsNumber);
-   editor.select(ids);refresh();
-   notice(ids.length?number(ids.length)+' thinning candidates selected; '+number(editor.stats().visible-ids.length)+' would remain. Hide to preview reduction, then undo if needed.':'No redundant centers in this voxel grid.');
+   startPreview({kind:'voxel',cellSize:input.valueAsNumber});
   }catch(error){notice(error.message||'Voxel preview failed.',true);}
  });
  $('editor-fuse-voxel').addEventListener('click',()=>{
-  if(!enabled||!editor)return;
+  if(!enabled||!editor||pendingPreview)return;
   try{
    const input=$('voxel-size');
    if(!input.checkValidity()||!input.value.trim())throw new Error('Enter a valid voxel size.');
-   const count=editor.voxelCandidates(input.valueAsNumber).length;
-   if(!count){notice('No cells contain multiple visible centers.');return;}
-   if(!window.confirm('Fuse occupied cells into moment-matched Gaussians and retire '+number(count)+' redundant rows? Undo restores the exact original data.'))return;
+   if(!window.confirm('Fuse occupied cells into moment-matched Gaussians and retire redundant rows? Undo restores the exact original data.'))return;
    edit('Fuse voxel Gaussians',e=>e.fuseVoxels(input.valueAsNumber));
   }catch(error){notice(error.message||'Voxel fusion failed.',true);}
  });
@@ -180,9 +220,7 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
   try{
    const r=$('outlier-radius'),n=$('outlier-neighbors');
    if(!r.checkValidity()||!n.checkValidity()||!r.value.trim()||!n.value.trim())throw new Error('Enter a valid neighbor radius and minimum count.');
-   const ids=editor.radiusOutlierCandidates(r.valueAsNumber,n.valueAsNumber);
-   editor.select(ids);refresh();
-   notice(ids.length?number(ids.length)+' sparse centers selected; review before hiding.':'No centers fall below this neighbor threshold.');
+   startPreview({kind:'radius',radius:r.valueAsNumber,minNeighbors:n.valueAsNumber});
   }catch(error){notice(error.message||'Outlier search failed.',true);}
  });
  $('editor-frame-selection').addEventListener('click',()=>frameView(true));
@@ -266,10 +304,11 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
   return true;
  }
  return {
-  attach(next,name,synthetic,{openedProject=false}={}){editor=next;sourceName=name;sourceSynthetic=synthetic;savedRevision=editor.stats().revision;savedSelection=Uint32Array.from(editor.selection());saveState=openedProject?'opened':'new';historyBase=openedProject?'Project opened':'Scene loaded';undoLabels=[];redoLabels=[];$('editor-source-name').textContent=name;$('editor-source-name').title=name;$('editor-scene-kind').textContent=openedProject?'Native project':synthetic?'Procedural splats':'Imported PLY';setTool('orbit');refresh();},
-  setEnabled(value,{allowFileExports:files=false}={}){enabled=value;allowFileExports=files;if(!value)clearGesture();refresh();},
+  attach(next,name,synthetic,{openedProject=false}={}){cancelPreview();$('editor-preview-state').textContent='';editor=next;sourceName=name;sourceSynthetic=synthetic;savedRevision=editor.stats().revision;savedSelection=Uint32Array.from(editor.selection());saveState=openedProject?'opened':'new';historyBase=openedProject?'Project opened':'Scene loaded';undoLabels=[];redoLabels=[];$('editor-source-name').textContent=name;$('editor-source-name').title=name;$('editor-scene-kind').textContent=openedProject?'Native project':synthetic?'Procedural splats':'Imported PLY';setTool('orbit');refresh();},
+  setEnabled(value,{allowFileExports:files=false}={}){enabled=value;allowFileExports=files;if(!value){clearGesture();cancelPreview();}refresh();},
   canReplace(){return !dirty()||window.confirm('Discard unsaved project changes and load another scene? Save the native project first if you want to keep them.');},
   isSaving(){return !!pendingSave;},
+  isPreviewing(){return !!pendingPreview;},
   begin,move,end,refresh
  };
 }
