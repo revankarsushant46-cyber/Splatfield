@@ -1,6 +1,44 @@
+<div align="center">
+
 # Splatfield
 
-An offline **experimental Gaussian rendering and performance regression laboratory**. Explore an original procedurally seeded architectural atrium, orbit and pan the camera, change density and Gaussian footprint, compare resolution settings, and import bounded local point clouds or uncompressed trained 3DGS PLY files.
+**The local-first regression lab for Gaussian splat rendering.**
+
+[![Splatfield CI](https://github.com/revankarsushant46-cyber/splatfield/actions/workflows/ci.yml/badge.svg)](https://github.com/revankarsushant46-cyber/splatfield/actions/workflows/ci.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-654f76)](LICENSE)
+[![Node.js 20+](https://img.shields.io/badge/Node.js-20%2B-657485)](package.json)
+
+Inspect the scene. Capture a baseline. Prove the tradeoff.
+
+[Quick start](#start) · [Regression workflows](#regression-lab-v042) · [Repeat-run suites](#repeat-run-regression-suites) · [Self-hosting](#self-hosting) · [Tests](#tests)
+
+</div>
+
+![Procedural atrium static reference](web/atrium-reference.png)
+
+<sub>Original procedural atrium, CPU-projected reference used when WebGL2 is unavailable. This is not a live GPU screenshot or benchmark result.</sub>
+
+Splatfield is an offline **experimental Gaussian rendering and performance regression laboratory**. Orbit an original procedural scene, import supported local PLY assets, explore output quality and runtime tradeoffs, then compare independently collected renderer captures using reproducible CI gates.
+
+| Studio | Evidence | Deployment |
+| --- | --- | --- |
+| WebGL2 anisotropic splats, orbit / pan / zoom, PLY imports | Fixed-camera baseline/candidate capture, 3–9 run suites, budget gates, JSON/HTML export | Zero-runtime-dependency static host, explicit binding, health endpoint, non-root container |
+| Scene density, footprint and render-resolution controls | Frame intervals, CPU submission, optional complete GPU timing, coarse image differences | All rendering and comparison stay in the browser or local CLI; no account or upload API |
+
+### How it fits together
+
+```mermaid
+flowchart LR
+  A["Local PLY or procedural scene"] --> B["Normalize and pack"]
+  B --> C["WebGL2 instanced Gaussian renderer"]
+  C --> D["Fixed orbit capture"]
+  D --> E["Capture JSON / repeat suite"]
+  E --> F["Browser or CLI gate"]
+  F --> G["Pass / fail + JSON / HTML report"]
+  H["Static HTTP host"] -. "serves application only" .-> C
+```
+
+The host serves immutable-in-process application assets. It does not receive the PLY, camera samples or comparison results. All measurements and files are local. The renderer is experimental, not a complete training or streaming engine; hosted packaging is a production-oriented delivery layer rather than an account-based SaaS.
 
 ## What the engine does
 
@@ -18,7 +56,19 @@ Node 20 or newer; no npm dependencies.
 npm start
 ```
 
-Open http://127.0.0.1:4174. The static server only serves known web assets and rejects uploads. To host the static app, serve the contents of `web/`. Browser hardware acceleration and WebGL2 are needed for the interactive viewport; an explicitly labeled static reference made by CPU-projecting the original scene appears if unavailable.
+Open http://127.0.0.1:4174. The local server serves an explicit list of application assets and rejects uploads. All data stays local. Browser hardware acceleration and WebGL2 are needed for the interactive viewport; an explicitly labeled static reference made by CPU-projecting the original scene appears if unavailable.
+
+### Self-hosting
+
+The same application can run behind a TLS reverse proxy. No database, authentication tokens, GPU server or npm dependencies are required for this local-first usage model.
+
+```sh
+docker build -t splatfield .
+docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -p 127.0.0.1:4174:4174 splatfield
+```
+
+Open http://127.0.0.1:4174. The container runs as an unprivileged user and serves `GET /healthz`. Use `HOST=0.0.0.0 PORT=4174 node serve.mjs` only when intentionally binding outside loopback (for example within a container). Public traffic should terminate HTTPS at a reverse proxy. See [production deployment and limits](docs/production.md). Serving the contents of `web/` from your own static host is also supported; replicate the documented security headers.
 
 ## Controls
 
@@ -111,7 +161,7 @@ Suite unit, browser-controller and CLI tests use explicitly synthetic fixtures, 
 npm run check
 ```
 
-Covers deterministic original scene generation, camera transforms, world/view-space covariance math, depth sorting, density, viewport limits, ordinary and canonical ASCII/binary PLY, invalid schemas, static HTTP routes, packing and mocked instancing including texture reuse and failed-import safety.
+Checks the actual HTTP server, compression, conditional caching, request rejection and graceful shutdown. GitHub Actions additionally builds and verifies the container image. The engine suite covers deterministic original scene generation, camera transforms, world/view-space covariance math, depth sorting, density, viewport limits, ordinary and canonical ASCII/binary PLY, invalid schemas, static HTTP routes, packing and mocked instancing including texture reuse and failed-import safety.
 
 Native offscreen shader integration (run in CI on Linux with Mesa/EGL and GLES3; optional locally):
 
