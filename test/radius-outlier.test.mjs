@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {SceneEditor} from '../web/editor.mjs';
+import {SceneEditor,querySpatialSelection} from '../web/editor.mjs';
 function scene(points){
  const count=points.length;return {count,positions:Float32Array.from(points.flat()),colors:new Uint8Array(count*4).fill(255),radii:new Float32Array(count).fill(0.1)};
 }
@@ -44,4 +44,16 @@ test('k-d radius outlier candidates match independent exhaustive oracle across e
 test('dense duplicate cloud counts enclosed subtrees instead of expanding all pairs',()=>{
  const e=new SceneEditor(scene(Array.from({length:10000},()=>[0,0,0])));
  assert.equal(e.radiusOutlierCandidates(.1,1024).length,0);
+});
+
+test('pure spatial worker input preserves noncontiguous stable IDs and rejects malformed buffers',()=>{
+ const positions=Float32Array.from([0,0,0,.1,0,0,10,0,0]),ids=Uint32Array.of(5,17,99),colors=Uint8Array.from([0,0,0,100,0,0,0,255,0,0,0,128]);
+ const before=positions.slice(),sourceIds=ids.slice();
+ assert.deepEqual([...querySpatialSelection({positions,ids,colors},{kind:'voxel',cellSize:1})],[5]);
+ assert.deepEqual([...querySpatialSelection({positions,ids},{kind:'radius',radius:.2,minNeighbors:1})],[99]);
+ assert.deepEqual(positions,before);assert.deepEqual(ids,sourceIds);
+ assert.throws(()=>querySpatialSelection({positions,ids:Uint32Array.of(1,0,2)},{kind:'radius',radius:1,minNeighbors:1}),/ordered/);
+ assert.throws(()=>querySpatialSelection({positions:Float32Array.from([NaN,0,0]),ids:Uint32Array.of(1)},{kind:'radius',radius:1,minNeighbors:1}),/coordinates/);
+ assert.throws(()=>querySpatialSelection({positions,ids},{kind:'voxel',cellSize:1}),/colors/);
+ assert.throws(()=>querySpatialSelection({positions,ids},{kind:'other'}),/Unknown/);
 });
