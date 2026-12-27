@@ -191,7 +191,7 @@ try{
  await snap('studio-regression');await click('regression-close');
  await cdp.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
  await waitFor(()=>evaluate("innerWidth===390 && document.documentElement.scrollWidth<=innerWidth && "+d('scene-canvas')+".getBoundingClientRect().width>0"),'glass mobile layout');
- assert.equal(await evaluate(d('resize-scene')+".hidden && "+d('resize-inspector')+".hidden && "+d('reset-layout')+".hidden"),true,'mobile stacked layout has no desktop resize handles');
+ await waitFor(()=>evaluate(d('resize-scene')+".hidden && "+d('resize-inspector')+".hidden && "+d('reset-layout')+".hidden && getComputedStyle("+d('resize-scene')+").display==='none'"),'mobile stack hides desktop resize handles');
  await snap('studio-mobile');await cdp.send('Emulation.clearDeviceMetricsOverride');
  await waitFor(()=>evaluate("innerWidth>=1000 && document.documentElement.scrollWidth<=innerWidth"),'desktop viewport restored');
  console.log('Studio smoke: actual local Syne and Space Grotesk fonts, neutral unfiltered canvas, mouse/keyboard splitters, compressed inspector, restored/reset local pane widths, mobile stacking, idle tinted regression blur.');
