@@ -84,7 +84,7 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
   $('editor-select-all').disabled=!ready||s.selected===s.visible;
   $('editor-clear-selection').disabled=!selected;
   $('editor-frame-selection').disabled=!selected;$('editor-frame-all').disabled=!ready;
-  $('voxel-size').disabled=!ready;$('editor-preview-voxel').disabled=!ready;
+  $('voxel-size').disabled=!ready;$('editor-preview-voxel').disabled=!ready;$('editor-fuse-voxel').disabled=!ready;
   for(const id of ['outlier-radius','outlier-neighbors','editor-preview-outliers'])$(id).disabled=!ready;
   $('editor-transform').disabled=!selected;
   $('editor-appearance').disabled=!selected;
@@ -163,6 +163,17 @@ export function setupEditorUI({canvas,getRenderer,getCamera,getDrawOptions,apply
    editor.select(ids);refresh();
    notice(ids.length?number(ids.length)+' thinning candidates selected; '+number(editor.stats().visible-ids.length)+' would remain. Hide to preview reduction, then undo if needed.':'No redundant centers in this voxel grid.');
   }catch(error){notice(error.message||'Voxel preview failed.',true);}
+ });
+ $('editor-fuse-voxel').addEventListener('click',()=>{
+  if(!enabled||!editor)return;
+  try{
+   const input=$('voxel-size');
+   if(!input.checkValidity()||!input.value.trim())throw new Error('Enter a valid voxel size.');
+   const count=editor.voxelCandidates(input.valueAsNumber).length;
+   if(!count){notice('No cells contain multiple visible centers.');return;}
+   if(!window.confirm('Fuse occupied cells into moment-matched Gaussians and retire '+number(count)+' redundant rows? Undo restores the exact original data.'))return;
+   edit('Fuse voxel Gaussians',e=>e.fuseVoxels(input.valueAsNumber));
+  }catch(error){notice(error.message||'Voxel fusion failed.',true);}
  });
  $('editor-preview-outliers').addEventListener('click',()=>{
   if(!enabled||!editor)return;

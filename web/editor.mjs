@@ -199,6 +199,55 @@ export class SceneEditor {
   }
   return result.subarray(0,removed);
  }
+ // Moment-matched voxel fusion. One existing stable representative stays
+ // visible per cell; its Gaussian fits the first and second moments of an
+ // opacity-byte-weighted mixture of the centers and covariances. This is
+ // not alpha compositing equivalence. All source rows are preserved;
+ // nonrepresentatives become deleted (retained in native project/undo) in one undoable operation.
+ fuseVoxels(cellSize){
+  if(!Number.isFinite(cellSize)||cellSize<.0001||cellSize>1000000)throw new Error('Voxel size must be between 0.0001 and 1000000 scene units.');
+  const b=this.#buffers,n=this.#counts[VISIBLE],order=new Uint32Array(n),keys=new Float64Array(this.#count*3);
+  let at=0;
+  for(let id=0;id<this.#count;id++)if(b.status[id]===VISIBLE){
+   order[at++]=id;for(let a=0;a<3;a++)keys[id*3+a]=Math.floor(b.positions[id*3+a]/cellSize);
+  }
+  const cmp=(a,c)=>keys[a*3]-keys[c*3]||keys[a*3+1]-keys[c*3+1]||keys[a*3+2]-keys[c*3+2];
+  order.sort((a,c)=>cmp(a,c)||b.colors[c*4+3]-b.colors[a*4+3]||a-c);
+  let changed=0;for(let lo=0;lo<n;){let hi=lo+1;while(hi<n&&cmp(order[lo],order[hi])===0)hi++;if(hi-lo>1)changed+=hi-lo;lo=hi;}
+  if(!changed)return false;
+  const ids=new Uint32Array(changed),positions=new Float32Array(changed*3),covariance=new Float32Array(changed*6),radii=new Float32Array(changed),colors=new Uint8Array(changed*4),status=new Uint8Array(changed),retained=[];
+  let j=0;
+  const pairs=[[0,0],[0,1],[0,2],[1,1],[1,2],[2,2]];
+  for(let lo=0;lo<n;){
+   let hi=lo+1;while(hi<n&&cmp(order[lo],order[hi])===0)hi++;
+   if(hi-lo===1){lo=hi;continue;}
+   const rep=order[lo],alpha=b.colors[rep*4+3],mean=[0,0,0],rgb=[0,0,0],cov=[0,0,0,0,0,0];
+   let total=0;
+   for(let i=lo;i<hi;i++){
+    const id=order[i],w=alpha===0?1:b.colors[id*4+3];total+=w;
+    for(let a=0;a<3;a++){mean[a]+=w*b.positions[id*3+a];rgb[a]+=w*b.colors[id*4+a];}
+   }
+   for(let a=0;a<3;a++){mean[a]/=total;rgb[a]=Math.round(rgb[a]/total);}
+   // Centered second pass avoids subtracting two large squared means.
+   for(let i=lo;i<hi;i++){
+    const id=order[i],w=(alpha===0?1:b.colors[id*4+3])/total;
+    const d=[b.positions[id*3]-mean[0],b.positions[id*3+1]-mean[1],b.positions[id*3+2]-mean[2]];
+    for(let k=0;k<6;k++)cov[k]+=w*(b.covariance[id*6+k]+d[pairs[k][0]]*d[pairs[k][1]]);
+   }
+   const c=cov.map(Math.fround),p=mean.map(Math.fround),r=Math.fround(Math.sqrt(Math.max(0,maxEigen(c)))*(this.#meta.trained?1:3));
+   if(!validPosition(p)||!validCovariance(c)||!Number.isFinite(r)||r<=0||r>EDITOR_LIMITS.radius)throw new Error('A fused Gaussian would exceed supported shape limits; choose a smaller cell size.');
+   retained.push(rep);
+   for(let i=lo;i<hi;i++,j++){
+    const id=order[i],keep=i===lo;ids[j]=id;
+    positions.set(keep?p:b.positions.subarray(id*3,id*3+3),j*3);
+    covariance.set(keep?c:b.covariance.subarray(id*6,id*6+6),j*6);
+    colors.set(keep?[...rgb,alpha]:b.colors.subarray(id*4,id*4+4),j*4);
+    radii[j]=keep?r:b.radii[id];status[j]=keep?VISIBLE:DELETED;
+   }
+   lo=hi;
+  }
+  return this.#commit(ids,{positions,covariance,radii,colors,status},{explicitAfter:true,selectionAfter:Uint32Array.from(retained.sort((a,c)=>a-c))});
+ }
  selectionPivot(){
   const ids=this.selection();if(!ids.length)return null;
   const center=[0,0,0],p=this.#buffers.positions;

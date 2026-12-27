@@ -528,6 +528,14 @@ try{
  assert.equal(await stateText('editor-visible'),'4');
  await click('editor-hide');assert.equal(await stateText('editor-visible'),String(4-desired));
  await click('editor-undo');assert.equal(await stateText('editor-visible'),'4');assert.equal(await stateText('editor-selected'),String(desired));
+ // Fusion with smaller occupied cells is checked in unit tests for moments;
+ // here force the same 4→1 reduction, confirm, and undo without row loss.
+ acceptReplace=true;
+ await click('editor-fuse-voxel');
+ await waitFor(()=>stateText('editor-visible').then(v=>v==='1'),'real voxel fusion');
+ assert.equal(await stateText('editor-selected'),'1');
+ await click('editor-undo');
+ assert.equal(await stateText('editor-visible'),'4');
  await click('editor-undo');assert.equal(await stateText('editor-visible'),'4');
  await evaluate("document.querySelector('.voxel-selection').open=false");
  console.log('Voxel smoke: selection preview matches independent occupancy oracle and leaves geometry unchanged; three candidates hidden and restored.');
