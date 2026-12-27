@@ -1,4 +1,4 @@
-import {perspective,cameraPose,depthOrder,densityIndices,clamp} from './math.mjs';
+import {perspective,cameraFov,cameraPose,depthOrder,densityIndices,clamp} from './math.mjs';
 
 // One instanced quad per submitted Gaussian. Only the sorted uint index
 // stream changes on camera rotation. Static data lives in two textures.
@@ -175,7 +175,7 @@ function uploadTexture(gl,internalFormat,format,type,width,height,data){
 const uniformNames=['uView','uProjection','uGeometry','uColor','uTextureWidth','uViewport','uFootprint','uRawPoints'];
 function uniformsFor(gl,program,names=uniformNames){return Object.fromEntries(names.map(name=>[name,gl.getUniformLocation(program,name)]));}
 function projectionFor(width,height){
- return perspective(Math.min(1.7,2*Math.atan(Math.tan(Math.PI/8)*Math.max(1,1.46/(width/height)))),width/height);
+ return perspective(cameraFov(width/height),width/height);
 }
 function stableMapping(ids,count){
  if(ids==null)return null;

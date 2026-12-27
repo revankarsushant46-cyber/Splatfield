@@ -1,6 +1,6 @@
 import {buildAtriumScene} from './scene.mjs';
-import {defaultCamera,orbit,pan,zoom,clamp,cameraPose} from './math.mjs';
-import {SplatRenderer} from './renderer.mjs';
+import {defaultCamera,orbit,pan,zoom,clamp,cameraPose,frameScene} from './math.mjs';
+import {SplatRenderer,viewportSize} from './renderer.mjs';
 import {parsePly,MAX_PLY_BYTES} from './ply.mjs';
 import {captureRegression,sceneFingerprint} from './regression-capture.mjs';
 import {setupRegressionLab} from './regression-ui.mjs';
@@ -59,6 +59,14 @@ function installEditor(nextEditor,name,synthetic=true,{openedProject=false}={}){
 }
 function currentDrawOptions(){
  return {scale:state.scale,footprint:state.footprint*(state.scene?.trained?1:Math.pow(1/state.density,.29)),rawPoints:state.rawPoints,dpr:devicePixelRatio||1};
+}
+function viewAspect(){const {width,height}=viewportSize(canvas.clientWidth,canvas.clientHeight,devicePixelRatio||1,state.scale);return width/height;}
+function frameView(selected){
+ if(!state.editor||state.failed||state.capturing||!$('loading').hidden)return;
+ try{
+  const camera=frameScene(state.camera,state.scene,{indices:selected?state.editor.selectedIndices():null,aspect:viewAspect(),footprint:currentDrawOptions().footprint,rawPoints:state.rawPoints});
+  state.camera=camera;state.auto=false;state.pointers.clear();syncControls();notice(selected?'Selection framed.':'Visible scene framed.');
+ }catch(error){notice(error.message||'Could not frame geometry.',true);}
 }
 function applyEditedScene(snapshot){
  try{
@@ -138,7 +146,7 @@ canvas.addEventListener('pointermove',e=>{
  const dx=e.clientX-current.x,dy=e.clientY-current.y;
  if(state.pointers.size===2){const other=[...state.pointers.entries()].find(([id])=>id!==e.pointerId)?.[1];
   if(other){const before=Math.hypot(current.x-other.x,current.y-other.y),after=Math.hypot(e.clientX-other.x,e.clientY-other.y);if(before>0&&after>0)state.camera=zoom(state.camera,Math.log(before/after)*760);}
- }else state.camera=current.pan||e.shiftKey?pan(state.camera,dx,dy,canvas.clientHeight):orbit(state.camera,dx,dy);
+ }else state.camera=current.pan||e.shiftKey?pan(state.camera,dx,dy,canvas.clientHeight,viewAspect()):orbit(state.camera,dx,dy);
  current.x=e.clientX;current.y=e.clientY;
 });
 for(const ev of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(ev,e=>{editorUI?.end(e,ev!=='pointerup');state.pointers.delete(e.pointerId);});
@@ -146,7 +154,7 @@ canvas.addEventListener('wheel',e=>{if(state.failed||state.capturing)return;e.pr
 canvas.addEventListener('keydown',e=>{
  if(state.failed||state.capturing)return;
  const moves={ArrowLeft:[-18,0],ArrowRight:[18,0],ArrowUp:[0,-18],ArrowDown:[0,18]};
- if(moves[e.key]){e.preventDefault();state.camera=e.shiftKey?pan(state.camera,...moves[e.key],canvas.clientHeight):orbit(state.camera,...moves[e.key]);}
+ if(moves[e.key]){e.preventDefault();state.camera=e.shiftKey?pan(state.camera,...moves[e.key],canvas.clientHeight,viewAspect()):orbit(state.camera,...moves[e.key]);}
  else if(e.key==='+'||e.key==='='){e.preventDefault();state.camera=zoom(state.camera,-90);}
  else if(e.key==='-'){e.preventDefault();state.camera=zoom(state.camera,90);}
  else if(e.key.toLowerCase()==='r'){e.preventDefault();resetView();}
@@ -166,7 +174,7 @@ async function captureCurrent(signal,onProgress,cameraFrame){
   state.capturing=false;resetStats();syncControls();setInteractive(!!state.renderer&&!state.failed);startLoop();
  }
 }
-editorUI=setupEditorUI({canvas,getRenderer:()=>state.renderer,getCamera:()=>state.camera,getDrawOptions:currentDrawOptions,applyScene:applyEditedScene,notice});
+editorUI=setupEditorUI({canvas,getRenderer:()=>state.renderer,getCamera:()=>state.camera,getDrawOptions:currentDrawOptions,applyScene:applyEditedScene,frameView,getAspect:viewAspect,notice});
 regression=setupRegressionLab({canCapture,capture:captureCurrent});
 syncControls();
 requestAnimationFrame(()=>{
