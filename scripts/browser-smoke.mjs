@@ -124,6 +124,25 @@ try{
  assert.match(await stateText('scene-title'),/Atrium Study/);
  const glInfo=await evaluate("(()=>{const g="+d('scene-canvas')+".getContext('webgl2');const e=g?.getExtension('WEBGL_debug_renderer_info');return {ready:!!g,renderer:e?g.getParameter(e.UNMASKED_RENDERER_WEBGL):g?.getParameter(g.RENDERER)}})()");
  assert.equal(glInfo.ready,true);
+ // Local typography and compositing contracts: font must actually load,
+ // all glass stays outside WebGL, and no mobile horizontal overflow.
+ await evaluate("document.fonts.ready.then(()=>true)");
+ assert.equal(await evaluate("Array.from(document.fonts).some(f=>f.family.includes('Space Grotesk')&&f.status==='loaded')"),true,'bundled Space Grotesk loaded');
+ assert.match(await evaluate("getComputedStyle(document.documentElement).fontFamily"),/Space Grotesk/);
+ assert.equal(await evaluate("getComputedStyle("+d('scene-canvas')+").filter"),'none');
+ assert.equal(await evaluate("getComputedStyle("+d('scene-canvas')+").opacity"),'1');
+ assert.equal(await evaluate("getComputedStyle("+d('viewport')+").backgroundColor"),'rgb(213, 202, 187)');
+ assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"),true,'desktop glass layout fits');
+ const snap=async name=>{if(process.env.SPLATFIELD_SCREENSHOTS_DIR){const shot=await cdp.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});await writeFile(join(process.env.SPLATFIELD_SCREENSHOTS_DIR,name+'.png'),Buffer.from(shot.data,'base64'));}};
+ await snap('studio-desktop');
+ await click('editor-render-tab');await snap('studio-render');await click('editor-edit-tab');
+ await click('open-regression');await snap('studio-regression');await click('regression-close');
+ await cdp.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+ await waitFor(()=>evaluate("innerWidth===390 && document.documentElement.scrollWidth<=innerWidth && "+d('scene-canvas')+".getBoundingClientRect().width>0"),'glass mobile layout');
+ await snap('studio-mobile');await cdp.send('Emulation.clearDeviceMetricsOverride');
+ await waitFor(()=>evaluate("innerWidth>=1000 && document.documentElement.scrollWidth<=innerWidth"),'desktop viewport restored');
+ console.log('Glass smoke: local font loaded, neutral unfiltered canvas and responsive viewport; edit/render and regression surfaces visible.');
+
  assert.match(glInfo.renderer,/swiftshader/i,'must exercise software graphics explicitly');
  // Exercise browser file input, parser, renderer, mode and quality controls.
  const scene=fileURLToPath(new URL('../examples/oriented-gaussians.ply',import.meta.url));
