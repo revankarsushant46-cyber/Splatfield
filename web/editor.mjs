@@ -152,6 +152,53 @@ export class SceneEditor {
   for(let i=1;i<n;i++)if(compare(order[i-1],order[i])===0)candidates[removed++]=ids[order[i]];
   return candidates.subarray(0,removed).sort();
  }
+ // Radius-outlier preview: exact Euclidean center-neighbor count, excluding
+ // self. A balanced k-d tree with subtree AABBs prunes whole misses and counts
+ // whole enclosed subtrees; search terminates early at the required count.
+ // If an adversarial distribution exhausts the visit budget, throw rather
+ // than provide partial or approximate candidates. No edits/selection change.
+ radiusOutlierCandidates(radius,minNeighbors){
+  if(!Number.isFinite(radius)||radius<0.0001||radius>1000000)throw new Error('Neighbor radius must be between 0.0001 and 1000000 scene units.');
+  if(!Number.isInteger(minNeighbors)||minNeighbors<1||minNeighbors>1024)throw new Error('Minimum neighbors must be an integer from 1 to 1024.');
+  const n=this.#counts[VISIBLE],b=this.#buffers,p=b.positions,ids=new Uint32Array(n);
+  let at=0;for(let i=0;i<this.#count;i++)if(b.status[i]===VISIBLE)ids[at++]=i;
+  if(n<=minNeighbors)return ids;
+  const order=new Uint32Array(ids),bounds=new Float32Array(n*6);
+  // Each median is stored at its array offset; its left/right ranges are
+  // determined without node objects. Bounds are exact binary32 extrema.
+  function build(lo,hi,axis){
+   if(lo>=hi)return;
+   order.subarray(lo,hi).sort((a,c)=>p[a*3+axis]-p[c*3+axis]||a-c);
+   const m=(lo+hi)>>>1,next=(axis+1)%3,k=m*6,id=order[m]*3;
+   build(lo,m,next);build(m+1,hi,next);
+   const left=lo<m?((lo+m)>>>1)*6:-1,right=m+1<hi?((m+1+hi)>>>1)*6:-1;
+   for(let a=0;a<3;a++){
+    const v=p[id+a];bounds[k+a]=Math.min(v,left<0?v:bounds[left+a],right<0?v:bounds[right+a]);
+    bounds[k+3+a]=Math.max(v,left<0?v:bounds[left+3+a],right<0?v:bounds[right+3+a]);
+   }
+  }
+  build(0,n,0);
+  const r2=radius*radius,needed=minNeighbors+1,result=new Uint32Array(n);
+  let visits=0,removed=0;
+  for(const id of ids){
+   const x=p[id*3],y=p[id*3+1],z=p[id*3+2];let count=0;
+   function search(lo,hi){
+    if(lo>=hi||count>=needed)return;
+    if(++visits>20000000)throw new Error('Neighbor search exceeded its work budget. Try a smaller radius or fewer required neighbors.');
+    const m=(lo+hi)>>>1,k=m*6;
+    const dx=Math.max(bounds[k]-x,x-bounds[k+3],0),dy=Math.max(bounds[k+1]-y,y-bounds[k+4],0),dz=Math.max(bounds[k+2]-z,z-bounds[k+5],0);
+    if(dx*dx+dy*dy+dz*dz>r2)return;
+    const fx=Math.max(Math.abs(x-bounds[k]),Math.abs(x-bounds[k+3])),fy=Math.max(Math.abs(y-bounds[k+1]),Math.abs(y-bounds[k+4])),fz=Math.max(Math.abs(z-bounds[k+2]),Math.abs(z-bounds[k+5]));
+    if(fx*fx+fy*fy+fz*fz<=r2){count+=hi-lo;return;}
+    const i=order[m]*3,a=x-p[i],c=y-p[i+1],d=z-p[i+2];
+    if(a*a+c*c+d*d<=r2)count++;
+    search(lo,m);search(m+1,hi);
+   }
+   search(0,n);
+   if(count<needed)result[removed++]=id;
+  }
+  return result.subarray(0,removed);
+ }
  selectionPivot(){
   const ids=this.selection();if(!ids.length)return null;
   const center=[0,0,0],p=this.#buffers.positions;
