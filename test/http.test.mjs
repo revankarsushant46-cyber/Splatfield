@@ -45,7 +45,7 @@ test('real static HTTP routes, health, security headers, HEAD and safe request r
  assert.equal(app.headers['cross-origin-resource-policy'],'same-origin');
  assert.match(app.headers['permissions-policy'],/camera=\(\)/);
  assert.equal(Number(app.headers['content-length']),app.body.length);
- for(const file of ['/index.html','/app.css','/app.mjs','/scene.mjs','/math.mjs','/renderer.mjs','/ply.mjs','/atrium-reference.png','/regression-ui.mjs','/regression-capture.mjs','/regression-compare.mjs','/regression-suite.mjs','/editor.mjs','/editor-export.mjs','/editor-ui.mjs']){
+ for(const file of ['/index.html','/app.css','/app.mjs','/scene.mjs','/math.mjs','/renderer.mjs','/ply.mjs','/atrium-reference.png','/regression-ui.mjs','/regression-capture.mjs','/regression-compare.mjs','/regression-suite.mjs','/editor.mjs','/editor-export.mjs','/editor-ui.mjs','/edit-quality.mjs']){
   const r=await request(url+file);assert.equal(r.status,200,file);assert.ok(r.body.length>0,file);
  }
  const head=await request(url+'/',{method:'HEAD'});
