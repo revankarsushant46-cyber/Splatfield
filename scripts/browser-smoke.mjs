@@ -129,9 +129,9 @@ try{
  await evaluate("document.fonts.ready.then(()=>true)");
  assert.equal(await evaluate("Array.from(document.fonts).some(f=>f.family.includes('Space Grotesk')&&f.status==='loaded')"),true,'bundled Space Grotesk loaded');
  assert.match(await evaluate("getComputedStyle(document.documentElement).fontFamily"),/Space Grotesk/);
- assert.equal(await evaluate("Array.from(document.fonts).some(f=>f.family.includes('Oxanium')&&f.status==='loaded')"),true,'bundled Oxanium loaded');
- assert.match(await evaluate("getComputedStyle(document.querySelector('.wordmark')).fontFamily"),/Oxanium/);
- assert.match(await evaluate("getComputedStyle("+d('scene-title')+").fontFamily"),/Oxanium/);
+ assert.equal(await evaluate("Array.from(document.fonts).some(f=>f.family.includes('Syne')&&f.status==='loaded')"),true,'bundled Syne loaded');
+ assert.match(await evaluate("getComputedStyle(document.querySelector('.wordmark')).fontFamily"),/Syne/);
+ assert.match(await evaluate("getComputedStyle("+d('scene-title')+").fontFamily"),/Syne/);
  assert.equal(await evaluate("getComputedStyle("+d('scene-canvas')+").filter"),'none');
  assert.equal(await evaluate("getComputedStyle("+d('scene-canvas')+").opacity"),'1');
  assert.equal(await evaluate("getComputedStyle("+d('viewport')+").backgroundColor"),'rgb(213, 202, 187)');
@@ -144,15 +144,55 @@ try{
  await snap('studio-desktop');
  await cdp.send('Emulation.setDeviceMetricsOverride',{width:1600,height:900,deviceScaleFactor:1,mobile:false});
  await waitFor(()=>evaluate("innerWidth===1600 && document.documentElement.scrollWidth<=innerWidth && "+d('scene-canvas')+".getBoundingClientRect().width>850"),'large studio viewport');
- await snap('studio-wide');await cdp.send('Emulation.clearDeviceMetricsOverride');
+ await snap('studio-wide');
+ // Actual pointer drag, keyboard resize, container adaptation, bounded
+ // center geometry, browser-local persistence and reset. The central
+ // logical capture protocol is independent of this interactive sizing.
+ const val=id=>evaluate("Number("+d(id)+".getAttribute('aria-valuenow'))");
+ const leftBefore=await val('resize-scene'),rightBefore=await val('resize-inspector'),canvasBefore=await evaluate(d('scene-canvas')+'.getBoundingClientRect().width');
+ assert.equal(await evaluate(d('resize-scene')+'.hidden'),false);
+ const grip=await evaluate("(()=>{const r="+d('resize-scene')+".getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()");
+ await cdp.send('Input.dispatchMouseEvent',{type:'mousePressed',x:grip.x,y:grip.y,button:'left',buttons:1,clickCount:1});
+ await cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:grip.x+74,y:grip.y,button:'left',buttons:1});
+ await cdp.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:grip.x+74,y:grip.y,button:'left',buttons:0,clickCount:1});
+ await waitFor(async()=>await val('resize-scene')===leftBefore+74,'left drag applied');
+ assert.equal(await val('resize-inspector'),rightBefore);
+ assert(await evaluate(d('scene-canvas')+'.getBoundingClientRect().width')<canvasBefore-70);
+ const rGrip=await evaluate("(()=>{const r="+d('resize-inspector')+".getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()");
+ await cdp.send('Input.dispatchMouseEvent',{type:'mousePressed',x:rGrip.x,y:rGrip.y,button:'left',buttons:1,clickCount:1});
+ await cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:rGrip.x-40,y:rGrip.y,button:'left',buttons:1});
+ await cdp.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:rGrip.x-40,y:rGrip.y,button:'left',buttons:0,clickCount:1});
+ await waitFor(async()=>await val('resize-inspector')===rightBefore+40,'right drag applied');
+ assert.equal(await val('resize-scene'),leftBefore+74);
+ await evaluate(d('resize-inspector')+'.focus()');
+ await cdp.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Home',code:'Home',windowsVirtualKeyCode:36});
+ await cdp.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Home',code:'Home',windowsVirtualKeyCode:36});
+ await waitFor(async()=>await val('resize-inspector')===228,'keyboard Home clamps inspector');
+ assert.equal(await evaluate("getComputedStyle(document.querySelector('.axis-inputs')).gridTemplateColumns.trim().split(/ +/).length"),1,'compressed inspector stacks axis inputs');
+ assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth"),true);
+ assert(await evaluate(d('scene-canvas')+'.getBoundingClientRect().width')>=410);
+ const persistedLayout=await evaluate("JSON.parse(localStorage.getItem('splatfield.panes.v1'))");
+ assert.deepEqual(persistedLayout,{version:1,left:leftBefore+74,right:228});
+ await snap('studio-resized');
+ await cdp.send('Page.reload');
+ await waitFor(()=>evaluate("document.readyState==='complete' && "+d('loading')+".hidden && "+d('gpu-state')+".textContent.includes('WebGL2 active')"),'reloaded layout restored',60000);
+ assert.equal(await val('resize-scene'),leftBefore+74);assert.equal(await val('resize-inspector'),228);
+ await click('reset-layout');
+ await waitFor(async()=>await val('resize-scene')===leftBefore&&await val('resize-inspector')===rightBefore,'reset layout');
+ assert.equal(await evaluate("localStorage.getItem('splatfield.panes.v1')"),null);
+ await cdp.send('Emulation.clearDeviceMetricsOverride');
  await waitFor(()=>evaluate("innerWidth>=1000 && innerWidth<1600 && document.documentElement.scrollWidth<=innerWidth"),'desktop width restored');
  await click('editor-render-tab');await waitFor(()=>evaluate("getComputedStyle("+d('editor-render-tab')+").backgroundColor==='rgb(255, 255, 255)' && getComputedStyle("+d('editor-edit-tab')+").color==='rgb(245, 245, 245)'"),'selected Render tab contrast');await snap('studio-render');await click('editor-edit-tab');
- await click('open-regression');await snap('studio-regression');await click('regression-close');
+ await click('open-regression');
+ assert.match(await evaluate("getComputedStyle("+d('regression-dialog')+").backdropFilter"),/blur/,'idle regression lab has actual backdrop blur');
+ assert.match(await evaluate("getComputedStyle("+d('regression-dialog')+").backgroundColor"),/rgba\(/,'idle regression panel translucent');
+ await snap('studio-regression');await click('regression-close');
  await cdp.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
  await waitFor(()=>evaluate("innerWidth===390 && document.documentElement.scrollWidth<=innerWidth && "+d('scene-canvas')+".getBoundingClientRect().width>0"),'glass mobile layout');
+ assert.equal(await evaluate(d('resize-scene')+".hidden && "+d('resize-inspector')+".hidden && "+d('reset-layout')+".hidden"),true,'mobile stacked layout has no desktop resize handles');
  await snap('studio-mobile');await cdp.send('Emulation.clearDeviceMetricsOverride');
  await waitFor(()=>evaluate("innerWidth>=1000 && document.documentElement.scrollWidth<=innerWidth"),'desktop viewport restored');
- console.log('Glass smoke: local font loaded, neutral unfiltered canvas and responsive viewport; edit/render and regression surfaces visible.');
+ console.log('Studio smoke: actual local Syne and Space Grotesk fonts, neutral unfiltered canvas, mouse/keyboard splitters, compressed inspector, restored/reset local pane widths, mobile stacking, idle tinted regression blur.');
 
  assert.match(glInfo.renderer,/swiftshader/i,'must exercise software graphics explicitly');
  // Exercise browser file input, parser, renderer, mode and quality controls.
@@ -175,6 +215,8 @@ try{
  await click('open-regression');
  await waitFor(()=>evaluate(d('regression-dialog')+'.open && !'+d('reg-baseline-capture')+'.disabled'),'regression lab live');
  await click('reg-baseline-capture');
+ await waitFor(()=>evaluate("!"+d('regression-progress')+".hidden"),'measurement active');
+ assert.equal(await evaluate("getComputedStyle("+d('regression-dialog')+").backdropFilter"),'none','capture disables dialog blur');
  await waitFor(()=>evaluate(d('reg-baseline-state')+".textContent==='Ready' && "+d('regression-progress')+".hidden"),'live baseline capture',60000);
  const baseline=validateCapture(await download('reg-baseline-save','splatfield-baseline.json'));
  assert.equal(baseline.scene.points,6);

@@ -7,6 +7,7 @@ import {setupRegressionLab} from './regression-ui.mjs';
 import {SceneEditor} from './editor.mjs';
 import {importEditorProject,MAX_PROJECT_BYTES} from './editor-project.mjs';
 import {setupEditorUI} from './editor-ui.mjs';
+import {setupPaneLayout} from './pane-layout.mjs';
 const $=id=>document.getElementById(id);
 const smallScreen=matchMedia('(max-width: 560px)').matches;
 const state={scene:null,editor:null,sourceFingerprint:null,renderer:null,camera:defaultCamera(),density:smallScreen?.27:.39,footprint:1.15,scale:smallScreen?.60:.85,quality:smallScreen?'eco':'balanced',rawPoints:false,auto:false,overlay:true,frame:0,loadTicket:0,failed:false,lastTime:0,fps:0,interval:0,cpu:0,samples:[],lastStats:0,active:false,pointers:new Map(),capturing:false};
@@ -176,6 +177,7 @@ async function captureCurrent(signal,onProgress,cameraFrame){
 }
 editorUI=setupEditorUI({canvas,getRenderer:()=>state.renderer,getCamera:()=>state.camera,getDrawOptions:currentDrawOptions,applyScene:applyEditedScene,frameView,getAspect:viewAspect,notice});
 regression=setupRegressionLab({canCapture,capture:captureCurrent});
+setupPaneLayout($('studio-workspace'));
 syncControls();
 requestAnimationFrame(()=>{
  try{atrium=buildAtriumScene();$('total-points').textContent=fmt(atrium.count);$('source-count').textContent=fmt(atrium.count)+' synthetic points';state.renderer=new SplatRenderer(canvas);setGpu('WebGL2 active');$('renderer-label').textContent='WebGL2 · quads';installScene(atrium,'Atrium Study.',true);startLoop();}

@@ -669,10 +669,93 @@ html,.outliner,.editor-workspace .inspector,.regression-dialog{scrollbar-color:#
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 
 /* Distinct display voice; dense labels retain the familiar legible body face. */
-@font-face{font-family:Oxanium;src:url("./oxanium.ttf") format("truetype");font-style:normal;font-weight:200 800;font-display:swap}
-.wordmark,.editor-workspace .stage-heading h1,.regression-head h2,.perf-main strong,.editor-counts dd,.edit-quality-summary strong{font-family:Oxanium,"Space Grotesk","Segoe UI",sans-serif;letter-spacing:-.025em}
-.wordmark{font-size:26px;letter-spacing:-.035em;font-weight:700}
+@font-face{font-family:Syne;src:url("./syne.ttf") format("truetype");font-style:normal;font-weight:400 800;font-display:swap}
+.wordmark,.editor-workspace .stage-heading h1,.regression-head h2{font-family:Syne,"Space Grotesk","Segoe UI",sans-serif;letter-spacing:-.018em}
+.wordmark{font-size:27px;letter-spacing:-.028em;font-weight:700}
 .editor-workspace .stage-heading h1{font-weight:600}
 .regression-head h2{font-weight:650}
 @media(max-width:1280px){.wordmark{font-size:25px}}
 @media(max-width:560px){.wordmark{font-size:22px}}
+
+/* Optical gloss is a narrow reflection, not a diffuse lighter wash. */
+.topbar{background:#0b0b0b;box-shadow:inset 0 1px 0 #ffffff25,0 8px 26px #0007}
+#open-regression,#reset-camera,#overlay-toggle,.icon-button:not(:disabled){
+ position:relative;isolation:isolate;overflow:hidden;background:#090909;
+ border-color:#ffffff39;box-shadow:inset 0 1px 0 #ffffff24,0 2px 6px #0007;
+}
+#open-regression::before,#reset-camera::before,#overlay-toggle::before,.icon-button:not(:disabled)::before{
+ content:"";position:absolute;z-index:-1;inset:0;pointer-events:none;border-radius:inherit;
+ background:linear-gradient(113deg,transparent 0 7%,#ffffff03 8%,#ffffff20 11%,#ffffff07 13%,transparent 15% 100%);
+}
+#open-regression:hover,#reset-camera:hover:not(:disabled),#overlay-toggle:hover:not(:disabled),.icon-button:hover:not(:disabled){background:#151515;border-color:#ffffff70}
+#reset-camera:disabled,#overlay-toggle:disabled{background:#171717;box-shadow:none}
+#reset-camera:disabled::before,#overlay-toggle:disabled::before{display:none}
+
+/* Regression Lab glass: the workspace is genuinely visible through the
+   tinted dialog. During timed capture it reverts to an opaque, unfiltered
+   dialog to avoid adding a changing blur/compositing workload to samples. */
+.regression-dialog{background:#101010;color:#f5f5f5}
+.regression-head{background:#101010f5}
+.regression-dialog::backdrop{background:#0008}
+@supports((backdrop-filter:blur(12px)) or (-webkit-backdrop-filter:blur(12px))){
+ .regression-dialog{background:#080808bc;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+ .regression-head{background:#080808d9}
+ .reg-slot{background:#070707b8}
+ .regression-dialog:has(#regression-progress:not([hidden])){background:#121212;-webkit-backdrop-filter:none;backdrop-filter:none}
+ .regression-dialog:has(#regression-progress:not([hidden])) .regression-head{background:#131313}
+ .regression-dialog:has(#regression-progress:not([hidden])) .reg-slot{background:#0c0c0c}
+ .regression-dialog:has(#regression-progress:not([hidden]))::backdrop{background:#000b}
+}
+@media(prefers-reduced-transparency:reduce){.regression-dialog,.regression-head{background:#121212;-webkit-backdrop-filter:none;backdrop-filter:none}.reg-slot{background:#0c0c0c}}
+/* Resizable desktop workstation. Separators are separate grid tracks, not
+   overlays, so the render canvas's true client width follows the pane fit. */
+.pane-grip{position:relative;min-width:12px;align-self:stretch;cursor:col-resize;touch-action:none;outline-offset:-1px;display:grid;place-items:center;border-radius:5px}
+.pane-grip span{display:block;width:3px;height:42px;border-radius:3px;background:#ffffff30;box-shadow:0 0 0 1px #0007;transition:height 140ms ease,background-color 140ms ease}
+.pane-grip:hover span,.pane-grip:focus-visible span,.pane-dragging .pane-grip span{background:#f5f5f5;height:56px}
+.pane-grip:focus-visible{outline:2px solid #fff}
+.pane-dragging,.pane-dragging *{cursor:col-resize!important;user-select:none}
+.footer-tools{display:flex;align-items:center;gap:12px}
+.footer-tools .text-button{min-height:22px;padding:0 4px;font-size:11px;color:#dedede}
+@media(min-width:901px){
+ .editor-workspace{
+  grid-template-columns:var(--pane-left,210px) 12px minmax(0,1fr) 12px var(--pane-right,304px);
+  grid-template-areas:"scene left stage right inspector" "footer footer footer footer footer";
+  column-gap:0;row-gap:10px;
+ }
+ .editor-workspace .outliner{grid-area:scene;container-type:inline-size;container-name:scene-rail}
+ .pane-grip-left{grid-area:left}
+ .editor-workspace .stage{grid-area:stage;container-type:inline-size;container-name:stage-pane}
+ .pane-grip-right{grid-area:right}
+ .editor-workspace .inspector{grid-area:inspector;container-type:inline-size;container-name:inspector-rail}
+ .editor-workspace footer{grid-area:footer}
+}
+@media(max-width:900px){.pane-grip{display:none!important}#reset-layout{display:none!important}}
+@container scene-rail (max-width:185px){
+ .project-file-actions{grid-template-columns:1fr}
+ .selection-actions{display:flex;flex-wrap:wrap;gap:3px}
+ .selection-actions .button{flex:0 1 auto;min-height:32px}
+ .selection-actions .text-button{font-size:11px}
+ .editor-counts{gap:5px}.editor-counts div{min-width:0;padding:7px 5px}
+ .editor-counts dd{font-size:15px;overflow-wrap:anywhere}
+ .scene-entry{margin-inline:7px;padding:8px 6px}
+}
+@container inspector-rail (max-width:260px){
+ .axis-inputs{grid-template-columns:1fr;gap:5px}
+ .axis-inputs label{min-height:31px}
+ .panel-title,.control-heading,.perf-main{flex-wrap:wrap}
+ .perf-main svg{width:100%;height:39px}
+ .segmented{flex-wrap:wrap}
+ .segmented button{flex:1 1 62px}
+ .editor-property .opacity-row{flex-wrap:wrap}
+ .editor-property .opacity-row input{flex:1 1 100%}
+}
+@container stage-pane (max-width:570px){
+ .viewport-tools{flex-wrap:wrap}
+ .editor-tool-status{flex-basis:100%;padding:2px 6px 4px}
+ .tools-separator{display:none}
+ .editor-workspace .stage-heading{flex-wrap:wrap;gap:6px}
+ .editor-workspace .stage-heading-right{display:flex}
+ .editor-workspace .stage-footer{flex-wrap:wrap}
+ .editor-workspace .stage-actions{justify-content:flex-start}
+}
+@media(prefers-reduced-motion:reduce){.pane-grip span{transition:none}}

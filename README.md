@@ -87,7 +87,11 @@ See [editor architecture, native format and fidelity limits](docs/editor.md).
 
 ## Studio presentation
 
-The Obsidian Studio workstation uses locally bundled Oxanium display typography paired with Space Grotesk for dense operational labels (both SIL Open Font License 1.1, see `web/oxanium-OFL.txt` and `web/space-grotesk-OFL.txt`) and original inline vector instrument symbols. Black optical glass is restricted to selected controls and stationary interface chrome; the canvas and recorded comparison buffers retain their neutral background and renderer protocol. No font CDN or external UI assets. Reduced-motion and reduced-transparency preferences are respected.
+The Obsidian Studio workstation uses locally bundled Syne display typography paired with Space Grotesk for dense operational labels (both SIL Open Font License 1.1, see `web/syne-OFL.txt` and `web/space-grotesk-OFL.txt`) and original inline vector instrument symbols. Black optical glass is restricted to selected controls and stationary interface chrome; the Regression lab uses a tinted blurred glass surface while idle, but switches to an opaque unfiltered panel during timed captures; the canvas and recorded comparison buffers retain their neutral background and renderer protocol. No font CDN or external UI assets. Reduced-motion and reduced-transparency preferences are respected.
+
+## Resizable workstation
+
+Drag either vertical divider on desktop, or focus it and use Left/Right (Shift for larger steps), Home/End to resize the associated pane. Side widths are bounded and preserve the central work surface. Very narrow rails adapt their controls; smaller screens stack panes and hide dividers. Only the two layout widths are stored locally, never scene data. Reset layout returns to defaults.
 
 ## Controls
 
