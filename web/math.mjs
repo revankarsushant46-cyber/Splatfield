@@ -34,15 +34,36 @@ export function pan(camera,dx,dy,height=600,aspect=1.5){
  return {...camera,target:add(camera.target,add(mul(p.right,-dx*s),mul(p.up,dy*s)))};
 }
 export function transformPoint(matrix,v,w=1){return [0,1,2,3].map(i=>matrix[i]*v[0]+matrix[i+4]*v[1]+matrix[i+8]*v[2]+matrix[i+12]*w);}
+// Reusable bounded storage for stable back-to-front bucket sorting.
+// Relative-origin binary64 depth avoids Float32 collapse on translated
+// geometry and removes per-rebuild typed-array allocation.
+export class DepthOrderWorkspace {
+ constructor(count,bins=1024){
+  if(!Number.isInteger(count)||count<0||count>250000||!Number.isInteger(bins)||bins<2||bins>65536)throw new Error('Invalid depth workspace bounds.');
+  this.count=count;this.bins=bins;
+  this.depths=new Float64Array(count);this.buckets=new Uint16Array(count);this.order=new Uint32Array(count);
+  this.counts=new Uint32Array(bins);this.offsets=new Uint32Array(bins);
+ }
+ sort(positions,indices,forward){
+  if(indices.length!==this.count)throw new Error('Depth workspace length mismatch.');
+  const {count,bins,depths,buckets,order,counts,offsets}=this;
+  if(!count)return order;
+  const first=indices[0]*3,ox=positions[first],oy=positions[first+1],oz=positions[first+2],fx=forward[0],fy=forward[1],fz=forward[2];
+  let min=Infinity,max=-Infinity;
+  for(let i=0;i<count;i++){
+   const j=indices[i]*3,d=(positions[j]-ox)*fx+(positions[j+1]-oy)*fy+(positions[j+2]-oz)*fz;
+   depths[i]=d;min=Math.min(min,d);max=Math.max(max,d);
+  }
+  counts.fill(0);
+  const range=Math.max(max-min,1e-9);
+  for(let i=0;i<count;i++){const b=Math.min(bins-1,Math.max(0,Math.floor((depths[i]-min)/range*(bins-1))));buckets[i]=b;counts[b]++;}
+  let total=0;for(let b=bins-1;b>=0;b--){offsets[b]=total;total+=counts[b];}
+  for(let i=0;i<count;i++)order[offsets[buckets[i]]++]=indices[i];
+  return order; // overwritten in-place by the next sort
+ }
+}
 export function depthOrder(positions,indices,forward,bins=1024){
- // Stable back-to-front bucket sort; depth is projected along camera forward.
- if(!indices.length)return new Uint32Array();
- let min=Infinity,max=-Infinity;const depths=new Float32Array(indices.length);
- for(let i=0;i<indices.length;i++){const j=indices[i]*3,d=positions[j]*forward[0]+positions[j+1]*forward[1]+positions[j+2]*forward[2];depths[i]=d;min=Math.min(min,d);max=Math.max(max,d);}
- const counts=new Uint32Array(bins),buckets=new Uint16Array(indices.length),range=Math.max(max-min,1e-9);
- for(let i=0;i<indices.length;i++){const b=Math.min(bins-1,Math.max(0,Math.floor((depths[i]-min)/range*(bins-1))));buckets[i]=b;counts[b]++;}
- const offsets=new Uint32Array(bins);let total=0;for(let b=bins-1;b>=0;b--){offsets[b]=total;total+=counts[b];}
- const order=new Uint32Array(indices.length);for(let i=0;i<indices.length;i++)order[offsets[buckets[i]]++]=indices[i];return order;
+ return new DepthOrderWorkspace(indices.length,bins).sort(positions,indices,forward);
 }
 export function densityIndices(count,density){
  if(!Number.isInteger(count)||count<0)throw new Error('Invalid point count');

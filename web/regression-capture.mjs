@@ -1,7 +1,7 @@
 import {validateCameraFrame,validateEditorLineage} from './regression-compare.mjs';
 // Repeatable, local browser capture. Observed measurements, never estimated FPS.
 export const PROTOCOL=Object.freeze({path:'orbit-v1',frames:60,warmup:12,width:800,height:450,snapshotSize:32,snapshotIndices:Object.freeze([0,20,40]),background:Object.freeze([213,202,187])});
-export const CAPTURE_RENDERER=Object.freeze({id:'splatfield-webgl2',version:'0.5.0'});
+export const CAPTURE_RENDERER=Object.freeze({id:'splatfield-webgl2',version:'0.5.4'});
 
 // Normalize camera framing by scene bounds, not the current interactive camera.
 // Optimized variants compare relative to their own bounding boxes; scene changes

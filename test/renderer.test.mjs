@@ -82,3 +82,14 @@ test('marquee selects projected submitted centers through depth, with alpha and 
  assert.match(editorShaderSources.selectionFragment,/smoothstep/);
  r.dispose();
 });
+
+test('renderer reuses sort buffers on orientation changes and rebuilds only for changed density count',()=>{
+ const {gl,calls}=mockContext(),r=new SplatRenderer({getContext:()=>gl,clientWidth:1000,clientHeight:700,width:1,height:1});
+ const camera=defaultCamera();r.setScene(sample(),1);r.draw(camera);
+ const workspace=r.orderWorkspace;
+ for(let i=1;i<=8;i++)r.draw(orbit(camera,i*20,1));
+ assert.equal(r.orderWorkspace,workspace);assert.equal(calls.indexUploads,9);
+ r.setScene(sample(),1);r.draw(camera);assert.equal(r.orderWorkspace,workspace);
+ r.setDensity(.5);r.draw(camera);assert.notEqual(r.orderWorkspace,workspace);assert.equal(r.orderWorkspace.count,2);
+ r.dispose();assert.equal(r.orderWorkspace,null);
+});

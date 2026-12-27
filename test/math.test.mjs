@@ -70,3 +70,28 @@ test('oriented footprint expands framing using covariance, raw mode frames cente
  assert(fit.distance>10);assert.equal(point.distance,1.2);assert.deepEqual(fit.target,point.target);
  assert.throws(()=>frameScene(c,scene,{aspect:.5,footprint:50}),/too large/);
 });
+
+import {DepthOrderWorkspace} from '../web/math.mjs';
+test('translated tiny depth separation survives world offset and remains stable on exact ties',()=>{
+ const local=Float32Array.of(0,.001,0,0,.009,0,0,.003,0,0,0,0),translated=local.slice(),idx=Uint32Array.of(0,1,2,3),forward=[.8,.6,0];
+ for(let i=0;i<4;i++)translated[i*3]=1e6;
+ assert.deepEqual([...depthOrder(local,idx,forward)],[1,2,0,3]);
+ assert.deepEqual([...depthOrder(translated,idx,forward)],[1,2,0,3]);
+ assert.deepEqual([...depthOrder(translated,idx,[1,0,0])],[0,1,2,3]);
+});
+test('reusable depth workspace matches independent stable bucket oracle and retains all arrays',()=>{
+ const n=4096,bins=127,p=new Float32Array(n*3),ids=Uint32Array.from({length:n},(_,i)=>n-1-i);let seed=123;
+ const rng=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32);
+ for(let i=0;i<p.length;i++)p[i]=(rng()-.5)*200;
+ const w=new DepthOrderWorkspace(n,bins),refs=[w.depths,w.buckets,w.order,w.counts,w.offsets];
+ for(let j=0;j<32;j++){
+  const f=[rng()-.5,rng()-.5,rng()-.5],values=Array.from(ids,id=>({id,d:p[id*3]*f[0]+p[id*3+1]*f[1]+p[id*3+2]*f[2]}));
+  const lo=Math.min(...values.map(x=>x.d)),hi=Math.max(...values.map(x=>x.d));
+  const expected=values.map(x=>({...x,b:Math.min(bins-1,Math.max(0,Math.floor((x.d-lo)/Math.max(hi-lo,1e-9)*(bins-1))))})).sort((a,b)=>b.b-a.b).map(x=>x.id);
+  assert.deepEqual([...w.sort(p,ids,f)],expected);
+  assert([w.depths,w.buckets,w.order,w.counts,w.offsets].every((v,i)=>v===refs[i]));
+ }
+ assert.throws(()=>w.sort(p,ids.subarray(0,2),[0,0,1]),/length mismatch/);
+ assert.throws(()=>new DepthOrderWorkspace(250001),/bounds/);
+ assert.throws(()=>new DepthOrderWorkspace(1,65537),/bounds/);
+});
