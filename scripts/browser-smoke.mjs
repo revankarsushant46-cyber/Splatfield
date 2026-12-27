@@ -1,0 +1,196 @@
+// A real Chromium/WebGL2 integration smoke, deliberately software-rendered.
+// Requires Node >=22 and local Chrome; not a hardware performance benchmark.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {mkdtemp,readFile,writeFile,rm,stat} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {setTimeout as pause} from 'node:timers/promises';
+import {loadAssets,createStaticServer} from '../serve.mjs';
+import {validateCapture,compareCaptures} from '../web/regression-compare.mjs';
+
+async function waitFor(fn,label,ms=45000){
+ const end=Date.now()+ms;
+ let last;
+ while(Date.now()<end){
+  try{const result=await fn();if(result)return result;}catch(error){last=error;}
+  await pause(100);
+ }
+ throw new Error('Timed out: '+label+(last?' ('+last.message+')':''));
+}
+async function connect(url){
+ const socket=new WebSocket(url),pending=new Map(),listeners=new Map();
+ await Promise.race([once(socket,'open'),pause(10000).then(()=>{throw new Error('CDP socket did not open');})]);
+ let seq=0;
+ socket.addEventListener('message',e=>{
+  const data=JSON.parse(e.data);
+  if(data.id){
+   const call=pending.get(data.id);if(!call)return;
+   clearTimeout(call.timeout);pending.delete(data.id);
+   if(data.error)call.reject(new Error(data.error.message));else call.resolve(data.result);
+  }else for(const callback of listeners.get(data.method)??[])callback(data.params);
+ });
+ const abort=()=>{for(const call of pending.values()){clearTimeout(call.timeout);call.reject(new Error('CDP socket closed'));}pending.clear();};
+ socket.addEventListener('close',abort);
+ socket.addEventListener('error',abort);
+ return {
+  send(method,params={}){
+   return new Promise((resolve,reject)=>{
+    const id=++seq,timeout=setTimeout(()=>{pending.delete(id);reject(new Error('CDP timeout: '+method));},25000);
+    pending.set(id,{resolve,reject,timeout});
+    try{socket.send(JSON.stringify({id,method,params}));}
+    catch(error){clearTimeout(timeout);pending.delete(id);reject(error);}
+   });
+  },
+  on(event,fn){const active=listeners.get(event)??[];active.push(fn);listeners.set(event,active);},
+  close(){abort();socket.close();}
+ };
+}
+const profile=await mkdtemp(join(tmpdir(),'splatfield-chrome-'));
+const server=createStaticServer(await loadAssets());
+server.listen(0,'127.0.0.1');await once(server,'listening');
+const origin='http://127.0.0.1:'+server.address().port;
+const args=['--headless=new','--remote-debugging-port=0','--remote-debugging-address=127.0.0.1',
+ '--user-data-dir='+profile,'--window-size=1200,900','--disable-dev-shm-usage',
+ '--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader',
+ '--disable-background-networking','--disable-component-update','--disable-sync','--no-first-run','--no-default-browser-check',
+ '--disable-background-timer-throttling','--disable-renderer-backgrounding'];
+// Used only in the isolated hosted CI job. Never pass this for a user's browser.
+if(process.env.SPLATFIELD_CI_NO_SANDBOX==='1')args.push('--no-sandbox');
+args.push('about:blank');
+const chrome=spawn(process.env.CHROME_BIN||'google-chrome',args,{stdio:['ignore','ignore','pipe']});
+let stderr='',chromeError=null,cdp=null,exitState=null;
+chrome.on('error',e=>{chromeError=e;});
+chrome.stderr.on('data',chunk=>{stderr=(stderr+chunk).slice(-12000);});
+const exited=new Promise(resolve=>{chrome.once('exit',(code,signal)=>{exitState={code,signal};resolve(exitState);});chrome.once('error',e=>{resolve(e);});});
+const exceptions=[],external=[],csp=[];
+let evaluate;
+try{
+ const port=await waitFor(async()=>{
+  if(chromeError)throw chromeError;
+  if(exitState)throw new Error('Chrome exited before debugging');
+  const text=await readFile(join(profile,'DevToolsActivePort'),'utf8');
+  const n=Number(text.split('\n')[0]);
+  return Number.isInteger(n)&&n>0&&n<=65535?n:false;
+ },'local Chrome debugging port',20000);
+ const base='http://127.0.0.1:'+port;
+ const page=await waitFor(async()=>{
+  const r=await fetch(base+'/json/list',{signal:AbortSignal.timeout(2000)});
+  if(!r.ok)return false;
+  return (await r.json()).find(t=>t.type==='page'&&t.webSocketDebuggerUrl);
+ },'headless Chrome page');
+ cdp=await connect(page.webSocketDebuggerUrl);
+ const browser=await fetch(base+'/json/version',{signal:AbortSignal.timeout(2000)}).then(r=>r.json());
+ console.log('Browser smoke: '+browser.Browser+' (SwiftShader software rendering, no hardware performance assertions).');
+ cdp.on('Runtime.exceptionThrown',e=>exceptions.push(e.exceptionDetails?.text??'Uncaught exception'));
+ cdp.on('Network.requestWillBeSent',e=>{const url=e.request?.url??'';if(/^https?:/.test(url)&&!url.startsWith(origin+'/'))external.push(url);});
+ await cdp.send('Page.enable');await cdp.send('Runtime.enable');await cdp.send('Network.enable');await cdp.send('DOM.enable');
+ await cdp.send('Page.addScriptToEvaluateOnNewDocument',{source:"window.__smokeCSP=[];document.addEventListener('securitypolicyviolation',e=>window.__smokeCSP.push(e.violatedDirective));"});
+ await cdp.send('Page.setDownloadBehavior',{behavior:'allow',downloadPath:profile});
+ evaluate=async expression=>{
+  const r=await cdp.send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});
+  if(r.exceptionDetails)throw new Error('Page eval: '+(r.exceptionDetails.exception?.description??r.exceptionDetails.text));
+  return r.result.value;
+ };
+ const d=id=>"document.getElementById("+JSON.stringify(id)+")";
+ const click=id=>evaluate(d(id)+'.click()');
+ const fileInput=async(id,file)=>{
+  const doc=await cdp.send('DOM.getDocument');
+  const el=await cdp.send('DOM.querySelector',{nodeId:doc.root.nodeId,selector:'#'+id});
+  assert(el.nodeId,'missing file control '+id);
+  await cdp.send('DOM.setFileInputFiles',{nodeId:el.nodeId,files:[file]});
+ };
+ const download=async(id,name)=>{
+  const path=join(profile,name);
+  await click(id);
+  await waitFor(async()=>{
+   const s=await stat(path);return s.size>0;
+  },'download '+name);
+  return JSON.parse(await readFile(path,'utf8'));
+ };
+ const stateText=id=>evaluate(d(id)+'.textContent');
+ await cdp.send('Page.navigate',{url:origin+'/'});
+ await waitFor(()=>evaluate("document.readyState==='complete' && "+d('fallback')+"?.hidden && "+d('loading')+"?.hidden && "+d('gpu-state')+"?.textContent.includes('WebGL2 active')"),'WebGL2 initialization',60000);
+ assert.equal(await evaluate("document.hidden"),false,'capture tab visible');
+ // A real WebGL canvas and procedural scene, not the CPU reference image.
+ assert.match(await stateText('scene-title'),/Atrium Study/);
+ const glInfo=await evaluate("(()=>{const g="+d('scene-canvas')+".getContext('webgl2');const e=g?.getExtension('WEBGL_debug_renderer_info');return {ready:!!g,renderer:e?g.getParameter(e.UNMASKED_RENDERER_WEBGL):g?.getParameter(g.RENDERER)}})()");
+ assert.equal(glInfo.ready,true);
+ assert.match(glInfo.renderer,/swiftshader/i,'must exercise software graphics explicitly');
+ // Exercise browser file input, parser, renderer, mode and quality controls.
+ const scene=fileURLToPath(new URL('../examples/oriented-gaussians.ply',import.meta.url));
+ await fileInput('import-ply',scene);
+ await waitFor(()=>evaluate(d('scene-title')+".textContent==='oriented-gaussians.ply' && "+d('loading')+".hidden"),'local PLY import');
+ assert.match(await stateText('source-type'),/Local 3DGS PLY/);
+ assert.equal(await stateText('total-points'),'6');
+ await evaluate("document.querySelector('#quality [data-quality=eco]').click();document.querySelector('#mode [data-mode=points]').click()");
+ assert.equal(await stateText('mode-display'),'Raw point centers');
+ await evaluate("document.querySelector('#mode [data-mode=gaussian]').click()");
+ assert.equal(await stateText('mode-display'),'Anisotropic Gaussians');
+ const invalid=join(profile,'invalid.ply');await writeFile(invalid,'not a PLY');
+ await fileInput('import-ply',invalid);
+ await waitFor(()=>evaluate(d('notice')+".classList.contains('error') && "+d('loading')+".hidden"),'invalid PLY rejected');
+ assert.equal(await stateText('scene-title'),'oriented-gaussians.ply');
+
+ // Collect actual browser captures at a small fixture scene. Never assert
+ // a time threshold or GPU budget on unpredictable CI software timings.
+ await click('open-regression');
+ await waitFor(()=>evaluate(d('regression-dialog')+'.open && !'+d('reg-baseline-capture')+'.disabled'),'regression lab live');
+ await click('reg-baseline-capture');
+ await waitFor(()=>evaluate(d('reg-baseline-state')+".textContent==='Ready' && "+d('regression-progress')+".hidden"),'live baseline capture',60000);
+ const baseline=validateCapture(await download('reg-baseline-save','splatfield-baseline.json'));
+ assert.equal(baseline.scene.points,6);
+ assert.equal(baseline.measurements.frameMs.length,60);
+ assert.equal(baseline.measurements.cpuMs.length,60);
+ assert.equal(baseline.snapshots.length,3);
+ assert.equal(baseline.snapshots[0].rgba.length,32*32*4);
+ assert.match(baseline.scene.fingerprint,/^sha256:[a-f0-9]{64}$/);
+ assert.ok(baseline.scene.cameraFrame);
+ await click('regression-close');
+ await evaluate('document.querySelector("#mode [data-mode=points]").click()');
+ await click('open-regression');
+ assert.equal(await evaluate(d('reg-lock-camera')+'.checked'),true);
+ await click('reg-candidate-capture');
+ await waitFor(()=>evaluate(d('reg-candidate-state')+".textContent==='Ready' && "+d('regression-progress')+".hidden"),'live candidate capture',60000);
+ const candidate=validateCapture(await download('reg-candidate-save','splatfield-candidate.json'));
+ assert.deepEqual(candidate.scene.cameraFrame,baseline.scene.cameraFrame);
+ assert.equal(candidate.scene.fingerprint,baseline.scene.fingerprint);
+ assert.equal(candidate.settings.rawPoints,true);
+ assert.equal(baseline.settings.rawPoints,false);
+ await click('regression-compare');
+ await waitFor(()=>evaluate('!'+d('regression-result')+'.hidden && '+d('regression-results-body')+'.children.length>0'),'rendered comparison');
+ assert.match(await stateText('regression-verdict'),/^Budget checks (passed|failed)$/);
+ assert.equal(await evaluate(d('regression-snapshots')+'.querySelectorAll("canvas").length'),6);
+ const report=await download('regression-json','splatfield-comparison.json');
+ // Compare the same actually downloaded captures with the independent CLI
+ // core contract. Timestamps differ, so compare deterministic metrics/gates.
+ const expected=compareCaptures(baseline,candidate,report.budgets);
+ assert.deepEqual(report.metrics,expected.metrics);
+ assert.deepEqual(report.checks,expected.checks);
+ assert.equal(report.passed,expected.passed);
+
+ // A user cancellation cannot replace an existing saved slot.
+ await click('reg-baseline-capture');
+ await waitFor(()=>evaluate('!'+d('regression-cancel')+'.hidden'),'capture cancellation available');
+ await click('regression-cancel');
+ await waitFor(()=>evaluate(d('regression-progress')+'.hidden && '+d('regression-status')+'.textContent.includes("Previous saved slot preserved")'),'capture cancellation retains slot');
+ assert.equal(await stateText('reg-baseline-state'),'Ready');
+ csp.push(...await evaluate('window.__smokeCSP'));
+ assert.deepEqual(csp,[],'no CSP violations');
+ assert.deepEqual(exceptions,[],'no unhandled page exceptions');
+ assert.deepEqual(external,[],'no external http requests from the page');
+ console.log('Verified WebGL2 render, actual local PLY input, invalid-file rejection, live baseline/candidate with camera lock, real JSON downloads, report parity and cancellation. No GPU speed or SLO threshold asserted.');
+}catch(error){
+ if(evaluate)try{console.error('Page diagnostics:',await evaluate("({gpu:document.getElementById('gpu-state')?.textContent,fallback:document.getElementById('fallback-message')?.textContent,status:document.getElementById('regression-status')?.textContent,notice:document.getElementById('notice')?.textContent})"));}catch{}
+ console.error('Chrome diagnostics:',stderr.slice(-3500));
+ throw error;
+}finally{
+ cdp?.close();
+ if(!exitState&&!chromeError)chrome.kill('SIGTERM');
+ await Promise.race([exited,pause(5000).then(()=>{if(!exitState&&!chromeError)chrome.kill('SIGKILL');})]);
+ await exited;
+ const closed=once(server,'close');server.close();server.closeAllConnections();await closed;
+ await rm(profile,{recursive:true,force:true,maxRetries:3});
+}

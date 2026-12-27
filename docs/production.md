@@ -40,8 +40,9 @@ Serve browser traffic over HTTPS (or the secure browser loopback context) for We
 1. `npm run check` verifies the engine, schema/comparator, CLI, numerical tests and actual static HTTP behavior.
 2. The CI shader smoke uses Mesa software rendering to compile/rasterize the exact Gaussian shaders. It is not a physical GPU benchmark.
 3. The CI container smoke builds the image, starts it with a read-only filesystem and no Linux capabilities, checks HTTP health/assets/security policy and non-root execution, then tests graceful shutdown.
-4. Before a public release, test the browser build on real target devices (including GPU context loss, import/capture/cancellation, image comparison and keyboard/touch use); retain actual independent captures and check the CLI budgets. Browser performance is hardware- and browser-dependent. CI success does not validate device throughput.
-5. Keep a tested previous image or commit for rollback. Pin/review the base image digest, update Node and scan the exact image in the release pipeline. The checked-in Dockerfile uses a Node 22 slim base tag, not a release-time digest.
+4. The Chrome smoke exercises actual local file imports, WebGL2 rendering, browser measurement capture, report export and cancellation under software SwiftShader. It checks data and UI behavior, not device throughput. Run with Node 22+ and a local Chrome executable.
+5. Before a public release, test the browser build on real target devices (including GPU context loss, import/capture/cancellation, image comparison and keyboard/touch use); retain actual independent captures and check the CLI budgets. Browser performance is hardware- and browser-dependent. CI success does not validate device throughput.
+6. Keep a tested previous image or commit for rollback. Pin/review the base image digest, update Node and scan the exact image in the release pipeline. The checked-in Dockerfile uses a Node 22 slim base tag, not a release-time digest.
 
 ## What's intentionally not implemented
 
